@@ -30,9 +30,9 @@
 |---|---|---|---|---|
 | `[x]` | `stock_a_sina.py` | 475 | `fetch/sina_stock.py` | 个股日线 |
 | `[x]` | `JavaScript_sina.py` | 446 | `data/_sina_js.py` | V8 解码 + atexit 释放 |
-| `[ ]` | `finance_sina.py` | 154 | `fetch/sina_finance.py` | 财务摘要 |
-| `[ ]` | `finance_ths.py` | 251 | `fetch/ths_finance.py` | 同花顺财务 |
-| `[ ]` | `download_finance.py` | 270 | `fetch/finance.py` | 财务下载调度 |
+| `[x]` | `finance_sina.py` | 154 | `data/finance.py` | 三大报表 + 关键指标 |
+| `[x]` | `finance_ths.py` | 251 | `data/finance.py` | 同花顺主要指标 |
+| `[x]` | `download_finance.py` | 270 | `data/finance.py` | 解析逻辑（调度待迁移） |
 | `[x]` | `get_code.py` | 460 | `data/codes.py` | 代码池 + 完整交易日判据 |
 | `[x]` | `delisted.py` | 307 | `data/codes.py` | DelistedInfo/DelistedPool |
 | `[ ]` | `fetch_industry.py` | 334 | `fetch/industry.py` | 行业分类抓取 |
@@ -171,7 +171,7 @@
 
 ## 当前进度
 
-- 已完成：**13 / 109 个文件**
-- 已完成行数：约 5,700 / 36,158（15.8%）
-- 测试：113 个通过（+3 network 单独跑）
-- 下一批：财务抓取（finance_sina / finance_ths / download_finance）+ 行业 + 更新调度
+- 已完成：**15 / 109 个文件**
+- 已完成行数：约 6,400 / 36,158（17.7%）
+- 测试：146 个通过（+7 network 单独跑）
+- 下一批：行业分类 + 板块 + 更新调度（update_all 835 行）

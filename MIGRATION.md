@@ -72,13 +72,13 @@
 | `[x]` | `etf_adjust.py` | 262 | `data/price_fix.py` | 份额折算（已增强） |
 | `[x]` | `formula_alphas.py` | 981 | `factors/alphas.py` | 101 alpha（公式体数据表） |
 | `[x]` | `formula_ops.py` | 434 | `factors/ops.py` | 19 个算子（逐位一致） |
-| `[ ]` | `formula_kernels.py` | 216 | `factors/kernels.py` | 7 个 kernel |
+| `[-]` | `formula_kernels.py` | 216 | — | **有意删除**：numba 内核，纯 numpy 更快（见 ops.py） |
 | `[x]` | `formula_panel.py` | 201 | `factors/alphas.py` | AlphaPanel |
 | `[x]` | `registry.py` | 589 | `factors/registry.py` | 159 因子注册表 |
 | `[x]` | `factor_ic.py` | 848 | `factors/ic.py` | IC/IR（全市场逐位一致） |
-| `[ ]` | `ic_confidence.py` | 227 | `factors/ic_confidence.py` | 置信区间 |
+| `[x]` | `ic_confidence.py` | 227 | `factors/ic_confidence.py` | 移动块自助法（逐位一致） |
 | `[x]` | `multiple_testing.py` | 269 | `factors/multiple_testing.py` | Bonferroni/Holm/BHY |
-| `[ ]` | `cross_section.py` | 404 | `factors/cross_section.py` | 截面处理 |
+| `[x]` | `cross_section.py` | 404 | `factors/cross_section.py` | 正交化 + 中性化（逐位一致） |
 | `[ ]` | `factor_store.py` | 1040 | `factors/store.py` | 因子存储 |
 | `[ ]` | `factor_dashboard.py` | 2173 | `factors/dashboard.py` | 看板（拆分） |
 | `[ ]` | `full_market.py` | 598 | `factors/full_market.py` | 全市场扫描 |
@@ -87,7 +87,7 @@
 | `[ ]` | `position_sizing.py` | 389 | `engine/sizing.py` | 仓位（已迁移） |
 | `[ ]` | `backtest_audit.py` | 276 | `factors/audit.py` | 回测审计 |
 | `[ ]` | `etf_universe.py` | 442 | `factors/universe.py` | ETF 池 |
-| `[ ]` | `native_backend.py` | 113 | `factors/native.py` | 原生加速 |
+| `[-]` | `native_backend.py` | 113 | — | **有意删除**：Rust 探针，未进生产链路 |
 | `[ ]` | `score_stock.py` | 244 | `factors/scoring.py` | 打分 |
 
 ## 第六批：绩效与指标（`quant1/metrics/`）
@@ -171,8 +171,8 @@
 
 ## 当前进度
 
-- 已完成：**53 / 109 个文件**（表格口径 52 项 / 17,051 行）
-- 已完成行数：约 17,051 / 34,657（**49.2%**）
-- 新项目实际代码：54 个文件 / 18,510 行（含新增拆分与增强）
-- 测试：**798 个通过 + 10 network 单独跑**
-- 下一批：因子层剩余（`factor_store.py` 1040 / `cross_section.py` 404 / `ic_confidence.py` 227 / `formula_kernels.py` 216 / `native_backend.py` 113）
+- 已完成：**55 / 109 个文件**（另 2 个有意删除）
+- 已完成行数：约 17,682 / 34,657（**51.0%**）
+- 新项目实际代码：56 个文件 / 20,300 行（含新增拆分与增强）
+- 测试：**845 个通过 + 10 network 单独跑**
+- 下一批：`factor_store.py` 1040（因子存储）/ `etf_universe.py` 442 / `portfolio_opt.py` 338 / `backtest_audit.py` 276 / `score_stock.py` 244

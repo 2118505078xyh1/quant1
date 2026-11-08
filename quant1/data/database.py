@@ -365,6 +365,63 @@ def load_wide(
     return wide.sort_index()
 
 
+def load_stock(
+    code: str,
+    start: str | None = None,
+    end: str | None = None,
+    table: str = "stocks_data_all",
+    db_path: str | None = None,
+) -> pd.DataFrame:
+    """按单个股票代码读行情（一站式，不需要调用方拿连接）。
+
+    Args:
+        code: 6 位股票代码。
+        start / end: 日期范围（含）。
+        table: 表名，默认宽表 ``stocks_data_all``。
+        db_path: 覆盖数据库路径；``None`` 用默认库。
+
+    Returns:
+        pd.DataFrame: 该股票按日期升序、索引已重置的行情；无数据时返回空表。
+
+    Note:
+        **为什么需要它**：旧项目的 ``run_backtest`` 内部调
+        ``get_data_from_db(code, ...)[code]``，返回一个 ``{code: df}`` 字典
+        再取键 —— 调用方每处都得 ``[code]``，忘了就是 KeyError。
+        这里直接返回 DataFrame。
+
+        默认读 **宽表** ``stocks_data_all``：它已含财务/行业列，是回测与
+        因子计算的常用入口。只要日线时传 ``table="stocks_data"``。
+    """
+    con = connect(db_path)
+    frame = load_frame(con, table, start, end, codes=[str(code).strip().zfill(6)])
+    if frame.empty:
+        return frame
+    return frame.reset_index(drop=True)
+
+
+def load_stocks(
+    codes: Sequence[str],
+    start: str | None = None,
+    end: str | None = None,
+    table: str = "stocks_data_all",
+    db_path: str | None = None,
+) -> dict[str, pd.DataFrame]:
+    """按多个代码读行情，返回 ``{code: DataFrame}``。
+
+    Args:
+        codes: 代码列表。
+        start / end: 日期范围（含）。
+        table: 表名。
+        db_path: 覆盖数据库路径。
+
+    Returns:
+        dict: 每个 code 一个 DataFrame（按日期升序、索引重置）。
+    """
+    con = connect(db_path)
+    normalized = [str(c).strip().zfill(6) for c in codes]
+    return merge_frames_by_code(con, table, normalized, start, end)
+
+
 def merge_frames_by_code(
     con,
     table: str,

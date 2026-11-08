@@ -150,27 +150,39 @@ class Exchange:
 
     # -- 下单 --------------------------------------------------------------
 
-    def size_order(self, budget: float, price: float) -> int:
+    def size_order(self, budget: float, price: float, reserve_ratio: float = 0.0) -> int:
         """把预算换成股数（整手）。
 
         Args:
-            budget: 可用现金。
+            budget: 可用预算（**已按目标仓位算好**）。
             price: 成交价。
+            reserve_ratio: 额外留白的比例。**默认 0** —— 调用方通常已经
+                自己按 ``cash_usage`` 算过预算，这里再留白就是乘两次。
 
         Returns:
             int: 股数，``lot_size`` 的整数倍；买不起返回 0。
 
         Note:
-            学自 rqalpha 的 ``round_amount_by_trade_unit``。
-            取整用 ``int(x/lot)*lot`` 而不是 ``floor`` —— 与旧项目保持一致
-            （现金/价格非负时两者相同，但历史结果依赖前者）。
+            学自 rqalpha 的 ``round_amount_by_trade_unit``。取整用
+            ``int(x/lot)*lot`` 而不是 ``floor`` —— 与旧项目保持一致。
+
+            **``reserve_ratio`` 默认改成 0，是本轮修的一个真实 bug。**
+            旧实现硬编码 ``budget * 0.98``，而 ``run_timing`` 把
+            ``cash_usage``（也默认 0.98）乘在预算上，结果是 ``0.98² = 0.9604``。
+            实测 601898 / DMA 2-23 / 2020-2024 首笔买 180800 股，
+            而旧项目（单次 0.98）是 184500 股 —— 每笔都少买 2%，
+            累计把年化从 2.68% 拖到 2.71% 之外的偏差全落在现金闲置上。
+
+            多标的回填场景（``allow_refill=True``）应显式传 0.98 —— 那里的
+            预算来自「目标金额」，没有经过 cash_usage。
         """
         import math
 
         lot = self.rule.lot_size
         if not (math.isfinite(price) and price > 0) or budget <= 0:
             return 0
-        lots = int((budget * 0.98) / (price * lot))
+        usable = float(budget) * (1.0 - min(max(float(reserve_ratio), 0.0), 1.0))
+        lots = int(usable / (price * lot))
         return max(0, lots) * lot
 
     def buy(
@@ -183,6 +195,7 @@ class Exchange:
         listed_days: dict[str, int] | None = None,
         allow_refill: bool = True,
         absolute_budget: bool = False,
+        reserve_ratio: float = 0.02,
     ) -> tuple[list[Trade], HoldResult]:
         """按目标金额下单买入。
 
@@ -196,6 +209,9 @@ class Exchange:
             allow_refill: 是否启用阶段 2（余钱回填）。
             absolute_budget: ``intent`` 的数值是**绝对金额**（``True``）还是
                 **相对权重**（``False``，默认）。
+            reserve_ratio: 手数取整时额外留白的比例。**默认 0.02**（历史行为）。
+                单标的择时的调用方已按 ``cash_usage`` 算过预算，应传 ``0`` ——
+                否则 ``cash_usage=0.98`` × ``reserve=0.98`` = 实际只用 96%。
 
         Returns:
             tuple: ``(成交列表, 结果)``。
@@ -258,7 +274,7 @@ class Exchange:
             share = budgets[code] if absolute_budget else cash * (budgets[code] / total_budget)
             px = self.apply_slippage(prices[code], OrderSide.BUY)
             cap = self.volume_cap(volumes.get(code, 0.0), filled.get(code, 0.0))
-            shares = self.size_order(min(share, cash - spent), px)
+            shares = self.size_order(min(share, cash - spent), px, reserve_ratio=reserve_ratio)
             if shares <= 0:
                 rejected.setdefault(code, RejectReason.NOT_ENOUGH_CASH)
                 continue

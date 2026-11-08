@@ -174,6 +174,7 @@ def run_timing(
     adjusted: bool = DEFAULT_ADJUSTED,
     cash_usage: float = DEFAULT_CASH_USAGE,
     signal_col: str = "signal",
+    lag: int = 1,
 ) -> TimingResult:
     """执行单标的择时回测。
 
@@ -186,6 +187,8 @@ def run_timing(
         adjusted: 是否用后复权价。
         cash_usage: 现金使用比例。
         signal_col: 信号列名。
+        lag: 信号延后几根 bar 成交。**默认 1**（T 日收盘产生信号，
+            T+1 开盘成交）。
 
     Returns:
         TimingResult: 结果。
@@ -199,6 +202,16 @@ def run_timing(
 
         旧项目实测某「回撤>15% 清仓」规则：不加 lag 是 28.52%/1.493，
         加 lag 后 **10.86%/0.549**，回撤从 14.9% 变成 50.0%。
+
+        **但 ``lag=0`` 在一种情况下是正确的**：信号本身已经建在「当根之前」
+        的数据上。:mod:`quant1.strategy.classic` 的所有策略都用
+        ``pre_close = close.shift(1)`` 算指标并输出信号 —— 那根 bar 的
+        开盘价发生在它之前，所以「当根开盘成交」恰好是 T+1 语义。
+        此时再 ``lag=1`` 就变成了 **lag=2**：实测 601898 / DMA 2-23 /
+        2020-2024 每笔成交都晚一天，年化从 2.68% 变 4.23%（不是更好，
+        是**不同的策略**）、最大回撤从 -36.99% 变 -33.27%。
+
+        所以 ``lag`` 必须由调用方按信号的构造方式声明，不能有全局默认。
     """
     if frame is None or frame.empty:
         raise ValueError("行情表为空")
@@ -215,7 +228,12 @@ def run_timing(
     # **lag=1**：把信号按日期对齐到行情，然后下移一格。
     quotes = quotes.merge(sig, on="date", how="left")
     quotes["signal"] = quotes["signal"].fillna(0).astype(int)
-    quotes["exec_signal"] = quotes["signal"].shift(1).fillna(0).astype(int)
+    if lag < 0:
+        raise ValueError(f"lag 不能为负，收到 {lag}")
+    if lag == 0:
+        quotes["exec_signal"] = quotes["signal"]
+    else:
+        quotes["exec_signal"] = quotes["signal"].shift(lag).fillna(0).astype(int)
     quotes = quotes.dropna(subset=[open_col, close_col]).reset_index(drop=True)
     if quotes.empty:
         raise ValueError("有效价格行为 0，无法回测")
@@ -249,6 +267,9 @@ def run_timing(
                 # （实测 0.5 仓位仍买到 98%）。择时的仓位本身就是信号的一部分。
                 allow_refill=False,
                 absolute_budget=True,
+                # **``reserve_ratio=0``**：预算已经乘过 ``cash_usage``，
+                # 这里再留白 2% 就是 0.98 × 0.98 = 96%，每笔都少买 2%。
+                reserve_ratio=0.0,
             )
             if not filled:
                 skipped += 1

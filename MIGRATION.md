@@ -115,11 +115,11 @@
 | `[x]` | `BOLL_class.py` | 101 | `strategy/classic.py` | 布林带（轨道再错一根） |
 | `[x]` | `DONCHIAN_class.py` | 97 | `strategy/classic.py` | 唐奇安（逐位一致） |
 | `[x]` | `MACD_class.py` | 121 | `strategy/classic.py` | MACD（EMA 再错一根） |
-| `[ ]` | `runner.py` | 405 | `strategy/runner.py` | 执行器 |
+| `[x]` | `runner.py` | 405 | `strategy/runner.py` | 执行器（7/7 策略逐位一致） |
 | `[x]` | `signals.py` | 75 | `strategy/classic.py` | prepare_price_frame + breakout_signals |
-| `[ ]` | `batch_common.py` | 150 | `strategy/batch.py` | 批量 |
+| `[x]` | `batch_common.py` | 150 | `strategy/runner.py` | 批量共用内核 |
 | `[ ]` | `eg_alone.py` | 239 | `strategy/examples.py` | 示例 |
-| `[ ]` | `grid_search.py` | 290 | `strategy/grid.py` | 网格搜索 |
+| `[x]` | `grid_search.py` | 290 | `strategy/runner.py` | 参数网格 |
 | `[ ]` | `multi_*.py` | 677 | `strategy/multi.py` | 多标的多策略 |
 
 ## 第八批：脚本（`quant1/scripts/`）
@@ -153,8 +153,8 @@
 
 | 状态 | 旧文件 | 行数 | 新文件 | 说明 |
 |---|---|---|---|---|
-| `[ ]` | `config.py` | 137 | `quant1/config.py` | 配置 |
-| `[ ]` | `fees.py` | 65 | `quant1/config.py` | 费率 |
+| `[x]` | `config.py` | 137 | `quant1/config.py` | 配置 + 费率档 |
+| `[x]` | `fees.py` | 65 | `quant1/config.py` | commission() |
 | `[x]` | `indicators.py` + `data_handler` | 487+175 | `factors/indicators.py` | 31 列指标，与旧版逐值一致 |
 | `[ ]` | `stock_code.py` | 136 | `quant1/data/codes.py` | 代码标准化 |
 | `[ ]` | `path_all.py` | 85 | `quant1/paths.py` | 路径 |
@@ -171,8 +171,8 @@
 
 ## 当前进度
 
-- 已完成：**46 / 109 个文件**（按 MIGRATION.md 表格口径 45 项 / 15,088 行）
-- 已完成行数：约 15,088 / 34,657（**43.5%**）
-- 新项目实际代码：50 个文件 / 16,579 行（含新增拆分与增强）
-- 测试：**741 个通过**（+7 network 单独跑）
-- 下一批：策略执行器（runner 405 / batch 150 / grid 290 / multi 677）
+- 已完成：**51 / 109 个文件**（表格口径 50 项 / 16,135 行）
+- 已完成行数：约 16,135 / 34,657（**46.6%**）
+- 新项目实际代码：53 个文件 / 18,300 行（含新增拆分与增强）
+- 测试：**796 个通过**（+8 network 单独跑）
+- 下一批：多标的多策略（`multi_*.py` 677 / `eg_alone.py` 239）

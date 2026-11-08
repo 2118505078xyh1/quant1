@@ -17,7 +17,11 @@ include = ["quant1*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+markers = [
+    "network: 需要真实网络的测试（默认跳过，用 -m network 显式启用）",
+    "slow: 耗时较长的测试",
+]
+addopts = "-q -m 'not network'"
 
 [tool.ruff]
 line-length = 150

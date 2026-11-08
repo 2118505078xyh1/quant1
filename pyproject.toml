@@ -34,6 +34,6 @@ ignore = ["E501", "B008"]
 [tool.black]
 line-length = 150
 
-[tool.isort]
-profile = "black"
-line_length = 150
+# 注：不配置 isort —— ruff 的 `I` 规则已完全覆盖 isort 功能，
+# 两套工具对「同一包内多个 import 是否合并」的默认规则不一致，
+# 同时跑会让 CI 在两个都绿不了的状态里来回振荡。统一用 ruff。

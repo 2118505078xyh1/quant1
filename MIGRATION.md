@@ -70,10 +70,10 @@
 |---|---|---|---|---|
 | `[x]` | `factor_calc.py` 部分 | — | `factors/library.py` | 33 个基础因子（表达式化） |
 | `[x]` | `etf_adjust.py` | 262 | `data/price_fix.py` | 份额折算（已增强） |
-| `[ ]` | `formula_alphas.py` | 981 | `factors/alphas.py` | **104 个公式因子** |
-| `[ ]` | `formula_ops.py` | 434 | `factors/formula_ops.py` | 20 个算子 |
+| `[x]` | `formula_alphas.py` | 981 | `factors/alphas.py` | 101 alpha（公式体数据表） |
+| `[x]` | `formula_ops.py` | 434 | `factors/ops.py` | 19 个算子（逐位一致） |
 | `[ ]` | `formula_kernels.py` | 216 | `factors/kernels.py` | 7 个 kernel |
-| `[ ]` | `formula_panel.py` | 201 | `factors/panel.py` | 面板构造 |
+| `[x]` | `formula_panel.py` | 201 | `factors/alphas.py` | AlphaPanel |
 | `[ ]` | `registry.py` | 589 | `factors/registry.py` | 因子元数据 |
 | `[x]` | `factor_ic.py` | 848 | `factors/ic.py` | IC/IR（全市场逐位一致） |
 | `[ ]` | `ic_confidence.py` | 227 | `factors/ic_confidence.py` | 置信区间 |
@@ -171,7 +171,7 @@
 
 ## 当前进度
 
-- 已完成：**26 / 109 个文件**
-- 已完成行数：约 11,700 / 36,158（32.4%）
-- 测试：442 个通过（+7 network 单独跑）
-- 下一批：registry（589）+ formula_alphas（981）+ 分组回测（813）
+- 已完成：**29 / 109 个文件**
+- 已完成行数：约 13,300 / 36,158（36.8%）
+- 测试：490 个通过（+7 network 单独跑）
+- 下一批：registry（589）+ 分组回测（813）+ 绩效指标（1300+）

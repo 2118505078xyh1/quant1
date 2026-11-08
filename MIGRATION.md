@@ -118,9 +118,9 @@
 | `[x]` | `runner.py` | 405 | `strategy/runner.py` | 执行器（7/7 策略逐位一致） |
 | `[x]` | `signals.py` | 75 | `strategy/classic.py` | prepare_price_frame + breakout_signals |
 | `[x]` | `batch_common.py` | 150 | `strategy/runner.py` | 批量共用内核 |
-| `[ ]` | `eg_alone.py` | 239 | `strategy/examples.py` | 示例 |
+| `[x]` | `eg_alone.py` | 239 | `strategy/examples.py` | CLI 单次回测 |
 | `[x]` | `grid_search.py` | 290 | `strategy/runner.py` | 参数网格 |
-| `[ ]` | `multi_*.py` | 677 | `strategy/multi.py` | 多标的多策略 |
+| `[x]` | `multi_*.py` | 677 | `strategy/multi.py` | 批量扫描（3 模块合并） |
 
 ## 第八批：脚本（`quant1/scripts/`）
 
@@ -171,8 +171,8 @@
 
 ## 当前进度
 
-- 已完成：**51 / 109 个文件**（表格口径 50 项 / 16,135 行）
-- 已完成行数：约 16,135 / 34,657（**46.6%**）
-- 新项目实际代码：53 个文件 / 18,300 行（含新增拆分与增强）
-- 测试：**796 个通过**（+8 network 单独跑）
-- 下一批：多标的多策略（`multi_*.py` 677 / `eg_alone.py` 239）
+- 已完成：**53 / 109 个文件**（表格口径 52 项 / 17,051 行）
+- 已完成行数：约 17,051 / 34,657（**49.2%**）
+- 新项目实际代码：54 个文件 / 18,510 行（含新增拆分与增强）
+- 测试：**798 个通过 + 10 network 单独跑**
+- 下一批：因子层剩余（`factor_store.py` 1040 / `cross_section.py` 404 / `ic_confidence.py` 227 / `formula_kernels.py` 216 / `native_backend.py` 113）

@@ -86,7 +86,7 @@
 | `[x]` | `portfolio_opt.py` | 338 | `factors/portfolio.py` | 4 种权重方法（逐位一致） |
 | `[ ]` | `position_sizing.py` | 389 | `engine/sizing.py` | 仓位（已迁移） |
 | `[ ]` | `backtest_audit.py` | 276 | `factors/audit.py` | 回测审计 |
-| `[ ]` | `etf_universe.py` | 442 | `factors/universe.py` | ETF 池 |
+| `[x]` | `etf_universe.py` | 442 | `factors/universe.py` | ETF 池（修 hfq 全空静默失效） |
 | `[-]` | `native_backend.py` | 113 | — | **有意删除**：Rust 探针，未进生产链路 |
 | `[ ]` | `score_stock.py` | 244 | `factors/scoring.py` | 打分 |
 
@@ -171,8 +171,8 @@
 
 ## 当前进度
 
-- 已完成：**56 / 109 个文件**（另 2 个有意删除）
-- 已完成行数：约 18,020 / 34,657（**52.0%**）
-- 新项目实际代码：57 个文件 / 20,700 行（含新增拆分与增强）
-- 测试：**887 个通过 + 10 network 单独跑**
-- 下一批：`factor_store.py` 1040（因子存储）/ `etf_universe.py` 442 / `backtest_audit.py` 276 / `score_stock.py` 244
+- 已完成：**57 / 109 个文件**（另 2 个有意删除）
+- 已完成行数：约 18,462 / 34,657（**53.3%**）
+- 新项目实际代码：58 个文件 / 21,200 行（含新增拆分与增强）
+- 测试：**926 个通过 + 10 network 单独跑**
+- 下一批：`factor_store.py` 1040（因子存储）/ `factor_dashboard.py` 2173（拆分）/ `backtest_audit.py` 276 / `score_stock.py` 244

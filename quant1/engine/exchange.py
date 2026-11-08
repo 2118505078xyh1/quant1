@@ -181,6 +181,8 @@ class Exchange:
         volumes: dict[str, float],
         cash: float,
         listed_days: dict[str, int] | None = None,
+        allow_refill: bool = True,
+        absolute_budget: bool = False,
     ) -> tuple[list[Trade], HoldResult]:
         """按目标金额下单买入。
 
@@ -191,6 +193,9 @@ class Exchange:
             volumes: ``{code: 当日成交量}``。
             cash: 可用现金。
             listed_days: ``{code: 上市天数}``。
+            allow_refill: 是否启用阶段 2（余钱回填）。
+            absolute_budget: ``intent`` 的数值是**绝对金额**（``True``）还是
+                **相对权重**（``False``，默认）。
 
         Returns:
             tuple: ``(成交列表, 结果)``。
@@ -205,6 +210,12 @@ class Exchange:
 
             没有阶段 2 时，小资金会大笔闲置 —— 旧项目 5 万本金下
             整组买不进、净值恒为 1。
+
+            **但 ``allow_refill=False`` 必须能关掉阶段 2。** 单标的择时
+            场景下「余钱回填」会把 ``cash_usage``（仓位比例）完全抵消：
+            实测 ``cash_usage=0.5`` 时仍买入 98% 仓位。因为阶段 2 会
+            「超预算再补一手」直到现金用尽 —— 那是为多标的避免闲置设计的，
+            对单标的择时是错的（择时的仓位本身就是信号的一部分）。
         """
         from quant1.core.types import Trade as _Trade
 
@@ -235,10 +246,16 @@ class Exchange:
         if not budgets:
             return trades, HoldResult(rejected=rejected, cash_left=cash, n_affordable=0)
 
-        # 按预算比例分配现有现金（预算是相对权重）
+        # 预算的两种语义：
+        #   absolute_budget=False（默认，选股场景）：intent 是相对权重，
+        #       按 cash × (budget / total) 分配 —— 仓位比例由权重决定。
+        #   absolute_budget=True（单标的择时）：intent 就是「最多花多少钱」，
+        #       不再归一化。**否则 cash_usage=0.5 会被归一化回 100%**：
+        #       实测传 budget=50000、cash=100000、只有一只标的时
+        #       budget/total=1.0，买入 98% 仓位，cash_usage 完全失效。
         total_budget = sum(budgets.values())
         for code in list(budgets):
-            share = cash * (budgets[code] / total_budget)
+            share = budgets[code] if absolute_budget else cash * (budgets[code] / total_budget)
             px = self.apply_slippage(prices[code], OrderSide.BUY)
             cap = self.volume_cap(volumes.get(code, 0.0), filled.get(code, 0.0))
             shares = self.size_order(min(share, cash - spent), px)
@@ -275,7 +292,8 @@ class Exchange:
         # 且 ``bought`` 字典被最后一笔覆盖成 100 股 —— 静默的数据错误。
         left = cash - spent
         lot = self.rule.lot_size
-        for code in budgets:
+        # allow_refill=False：跳过阶段 2，让 cash_usage 真正生效
+        for code in (budgets if allow_refill else {}):
             if left <= 0:
                 break
             px = self.apply_slippage(prices[code], OrderSide.BUY)

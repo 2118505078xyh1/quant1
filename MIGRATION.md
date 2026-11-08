@@ -47,8 +47,8 @@
 |---|---|---|---|---|
 | `[x]` | `integrity.py` | 633 | `data/integrity.py` | 7 项完整性守卫 |
 | `[x]` | `freshness.py` | 383 | `data/freshness.py` | 新鲜度快照 |
-| `[ ]` | `compact_history.py` | 321 | `data/compact.py` | 历史压缩 |
-| `[ ]` | `compact_stocks_table.py` | 167 | `data/compact.py` | 表压缩 |
+| `[x]` | `compact_history.py` | 321 | `data/compact.py` | 裁剪 + 空间回收 |
+| `[x]` | `compact_stocks_table.py` | 167 | `data/compact.py` | optimize() |
 | `[x]` | `create_big_table.py` | 513 | `data/big_table.py` | 宽表 + PIT + 增量 |
 | `[ ]` | `rebuild_database.py` | 116 | `data/rebuild.py` | 重建库 |
 | `[ ]` | `stock_screen.py` | 441 | `data/screen.py` | 粗筛池 |
@@ -59,10 +59,10 @@
 |---|---|---|---|---|
 | `[x]` | `cerebro.py` 部分 | 525 | `engine/exchange.py` | 撮合（已重写并增强） |
 | `[x]` | `cerebro.py` 部分 | — | `engine/sizing.py` | 仓位 |
-| `[ ]` | `engine.py` | 104 | `backtest/engine.py` | 信号引擎 |
+| `[x]` | `engine.py` | 104 | `backtest/timing.py` | 单标的择时引擎 |
 | `[ ]` | `cerebro_numba.py` | 476 | `backtest/numba.py` | numba 加速 |
 | `[ ]` | `data_handler.py` | 264 | `backtest/data_handler.py` | 数据适配 |
-| `[ ]` | `price_basis.py` | 129 | `backtest/price_basis.py` | 价格基准 |
+| `[x]` | `price_basis.py` | 129 | `backtest/price_basis.py` | 价格基准（唯一口径） |
 
 ## 第五批：因子层（`quant1/factors/`）
 
@@ -155,7 +155,7 @@
 |---|---|---|---|---|
 | `[ ]` | `config.py` | 137 | `quant1/config.py` | 配置 |
 | `[ ]` | `fees.py` | 65 | `quant1/config.py` | 费率 |
-| `[ ]` | `indicators.py` | 487 | `quant1/factors/indicators.py` | 技术指标 |
+| `[x]` | `indicators.py` + `data_handler` | 487+175 | `factors/indicators.py` | 31 列指标，与旧版逐值一致 |
 | `[ ]` | `stock_code.py` | 136 | `quant1/data/codes.py` | 代码标准化 |
 | `[ ]` | `path_all.py` | 85 | `quant1/paths.py` | 路径 |
 
@@ -171,7 +171,7 @@
 
 ## 当前进度
 
-- 已完成：**20 / 109 个文件**
-- 已完成行数：约 8,700 / 36,158（24.1%）
-- 测试：270 个通过（+7 network 单独跑）
-- 下一批：数据压缩（compact 488）+ update_all 调度（835）+ 回测引擎
+- 已完成：**24 / 109 个文件**
+- 已完成行数：约 10,600 / 36,158（29.3%）
+- 测试：361 个通过（+7 network 单独跑）
+- 下一批：因子层（factor_ic 848 / registry 589 / formula_alphas 981）+ 回测策略类

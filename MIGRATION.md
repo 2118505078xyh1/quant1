@@ -74,7 +74,7 @@
 | `[x]` | `formula_ops.py` | 434 | `factors/ops.py` | 19 个算子（逐位一致） |
 | `[ ]` | `formula_kernels.py` | 216 | `factors/kernels.py` | 7 个 kernel |
 | `[x]` | `formula_panel.py` | 201 | `factors/alphas.py` | AlphaPanel |
-| `[ ]` | `registry.py` | 589 | `factors/registry.py` | 因子元数据 |
+| `[x]` | `registry.py` | 589 | `factors/registry.py` | 159 因子注册表 |
 | `[x]` | `factor_ic.py` | 848 | `factors/ic.py` | IC/IR（全市场逐位一致） |
 | `[ ]` | `ic_confidence.py` | 227 | `factors/ic_confidence.py` | 置信区间 |
 | `[x]` | `multiple_testing.py` | 269 | `factors/multiple_testing.py` | Bonferroni/Holm/BHY |
@@ -96,15 +96,15 @@
 |---|---|---|---|---|
 | `[x]` | 多个 | — | `metrics/evaluator.py` | 核心指标（已重写） |
 | `[ ]` | `attribution.py` | 451 | `metrics/attribution.py` | 归因 |
-| `[ ]` | `performance_multi.py` | 462 | `metrics/performance.py` | 多策略绩效 |
-| `[ ]` | `performance.py` | 94 | `metrics/performance.py` | 单策略 |
-| `[ ]` | `safe_math.py` | 70 | `metrics/safe_math.py` | 安全数学 |
+| `[x]` | `performance_multi.py` | 462 | `metrics/performance.py` | 全套绩效（逐字段一致） |
+| `[x]` | `performance.py` | 94 | `metrics/performance.py` | 合并（旧是转调壳） |
+| `[x]` | `safe_math.py` | 70 | `metrics/performance.py` | safe_ratio |
 | `[ ]` | `score_strategy.py` | 136 | `metrics/scoring.py` | 策略评分 |
 | `[ ]` | `strategy_library.py` | 403 | `metrics/library.py` | 策略库 |
 | `[ ]` | `html_report.py` | 88 | `metrics/report.py` | HTML 报告 |
 | `[ ]` | `plotting.py` | 82 | `metrics/plotting.py` | 绘图 |
 | `[ ]` | `logs.py` | 82 | `metrics/logs.py` | 日志 |
-| `[ ]` | `to_string.py` | 110 | `metrics/format.py` | 格式化 |
+| `[x]` | `to_string.py` | 110 | `metrics/performance.py` | metrics_as_string |
 
 ## 第七批：策略（`quant1/strategy/`）
 
@@ -171,7 +171,7 @@
 
 ## 当前进度
 
-- 已完成：**29 / 109 个文件**
-- 已完成行数：约 13,300 / 36,158（36.8%）
-- 测试：490 个通过（+7 network 单独跑）
-- 下一批：registry（589）+ 分组回测（813）+ 绩效指标（1300+）
+- 已完成：**33 / 109 个文件**
+- 已完成行数：约 14,700 / 36,158（40.7%）
+- 测试：572 个通过（+7 network 单独跑）
+- 下一批：分组回测（813）+ 归因（451）+ 策略库（403）

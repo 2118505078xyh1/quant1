@@ -87,61 +87,83 @@ class Expression(abc.ABC):
 
     # -- 运算符重载：这是让表达式能像数值一样写的关键 ---------------------
 
-    def _bin(self, other: object, op: Callable) -> Expression:
-        """构造二元运算表达式（统一处理常量与表达式）。"""
-        return _BinaryOp(self, _as_expr(other), op)
+    def to_string(self) -> str:
+        """可读公式表示（默认退化为 :func:`repr`）。
+
+        Returns:
+            str: 公式文本。
+
+        Note:
+            子类（``Field``/``Constant``/``_BinaryOp``/时序与截面算子）会覆写
+            成更精确的形式。基类默认用 :func:`repr`，保证任何表达式都有
+            可打印的表示，不会抛 ``AttributeError``。
+        """
+        return repr(self)
+
+    def _bin(self, other: object, op: Callable, symbol: str = "?") -> Expression:
+        """构造二元运算表达式（统一处理常量与表达式）。
+
+        Args:
+            other: 右侧操作数（常量或表达式）。
+            op: 运算函数。
+            symbol: 符号名，用于 :meth:`to_string` 生成可读公式。
+
+        Returns:
+            Expression: 新表达式。
+        """
+        return _BinaryOp(self, _as_expr(other), op, symbol)
 
     def __add__(self, other: object) -> Expression:
         """加法。"""
-        return self._bin(other, lambda a, b: a + b)
+        return self._bin(other, lambda a, b: a + b, "+")
 
     def __radd__(self, other: object) -> Expression:
         """反向加法（支持 ``1 + expr``）。"""
-        return _as_expr(other)._bin(self, lambda a, b: a + b)
+        return _as_expr(other)._bin(self, lambda a, b: a + b, "+")
 
     def __sub__(self, other: object) -> Expression:
         """减法。"""
-        return self._bin(other, lambda a, b: a - b)
+        return self._bin(other, lambda a, b: a - b, "-")
 
     def __rsub__(self, other: object) -> Expression:
         """反向减法。"""
-        return _as_expr(other)._bin(self, lambda a, b: a - b)
+        return _as_expr(other)._bin(self, lambda a, b: a - b, "-")
 
     def __mul__(self, other: object) -> Expression:
         """乘法。"""
-        return self._bin(other, lambda a, b: a * b)
+        return self._bin(other, lambda a, b: a * b, "*")
 
     def __rmul__(self, other: object) -> Expression:
         """反向乘法。"""
-        return _as_expr(other)._bin(self, lambda a, b: a * b)
+        return _as_expr(other)._bin(self, lambda a, b: a * b, "*")
 
     def __truediv__(self, other: object) -> Expression:
         """除法（分母 0 -> NaN，不抛错）。"""
-        return self._bin(other, _safe_div)
+        return self._bin(other, _safe_div, "/")
 
     def __rtruediv__(self, other: object) -> Expression:
         """反向除法。"""
-        return _as_expr(other)._bin(self, _safe_div)
+        return _as_expr(other)._bin(self, _safe_div, "/")
 
     def __gt__(self, other: object) -> Expression:
         """大于（返回布尔表达式，供 :class:`Where` 用）。"""
-        return self._bin(other, lambda a, b: a > b)
+        return self._bin(other, lambda a, b: a > b, ">")
 
     def __ge__(self, other: object) -> Expression:
         """大于等于。"""
-        return self._bin(other, lambda a, b: a >= b)
+        return self._bin(other, lambda a, b: a >= b, ">=")
 
     def __lt__(self, other: object) -> Expression:
         """小于。"""
-        return self._bin(other, lambda a, b: a < b)
+        return self._bin(other, lambda a, b: a < b, "<")
 
     def __le__(self, other: object) -> Expression:
         """小于等于。"""
-        return self._bin(other, lambda a, b: a <= b)
+        return self._bin(other, lambda a, b: a <= b, "<=")
 
     def __neg__(self) -> Expression:
         """取负。"""
-        return _UnaryOp(self, lambda s: -s)
+        return _UnaryOp(self, lambda s: -s, "-")
 
     def __abs__(self) -> Expression:
         """取绝对值。"""
@@ -236,10 +258,14 @@ class Field(Expression):
 class _UnaryOp(Expression):
     """一元运算（内部用）。"""
 
-    def __init__(self, child: Expression, op: Callable) -> None:
+    #: 符号名（子类或调用方设置），用于 :meth:`to_string`。
+    symbol: str = "u"
+
+    def __init__(self, child: Expression, op: Callable, symbol: str = "u") -> None:
         """保存子表达式与运算。"""
         self.child = child
         self.op = op
+        self.symbol = symbol
 
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
         """先算子表达式，再施加运算。"""
@@ -255,15 +281,24 @@ class _UnaryOp(Expression):
         """透传子表达式的回看。"""
         return self.child.lookback
 
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"{self.symbol}({self.child!r})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"{self.symbol}({self.child.to_string()})"
+
 
 class _BinaryOp(Expression):
     """二元运算（内部用）。"""
 
-    def __init__(self, left: Expression, right: Expression, op: Callable) -> None:
+    def __init__(self, left: Expression, right: Expression, op: Callable, symbol: str = "?") -> None:
         """保存左右子树与运算。"""
         self.left = left
         self.right = right
         self.op = op
+        self.symbol = symbol
 
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
         """两侧求值后施加运算。"""
@@ -281,7 +316,11 @@ class _BinaryOp(Expression):
 
     def __repr__(self) -> str:
         """人类可读表示。"""
-        return f"({self.left!r} {getattr(self.op, '__name__', '?')} {self.right!r})"
+        return f"({self.left!r} {self.symbol} {self.right!r})"
+
+    def to_string(self) -> str:
+        """可读公式（用于因子说明）。"""
+        return f"({self.left.to_string()} {self.symbol} {self.right.to_string()})"
 
 
 # ===========================================================================
@@ -305,6 +344,17 @@ class Abs(Expression):
         """透传依赖。"""
         return self.child.dependencies
 
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"{type(self).__name__}({self.child!r})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"{self.op_name}({self.child.to_string()})"
+
+    #: 算子名（用于 :meth:`to_string`）。
+    op_name: str = "abs"
+
 
 class Log(Expression):
     """自然对数（非正值 -> NaN）。"""
@@ -325,6 +375,17 @@ class Log(Expression):
         """透传依赖。"""
         return self.child.dependencies
 
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"{type(self).__name__}({self.child!r})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"{self.op_name}({self.child.to_string()})"
+
+    #: 算子名（用于 :meth:`to_string`）。
+    op_name: str = "log"
+
 
 class Sign(Expression):
     """符号（-1 / 0 / 1）。"""
@@ -343,6 +404,17 @@ class Sign(Expression):
     def dependencies(self) -> Sequence[str]:
         """透传依赖。"""
         return self.child.dependencies
+
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"{type(self).__name__}({self.child!r})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"{self.op_name}({self.child.to_string()})"
+
+    #: 算子名（用于 :meth:`to_string`）。
+    op_name: str = "sign"
 
 
 class Where(Expression):
@@ -363,10 +435,17 @@ class Where(Expression):
         """合并三个子树的依赖。"""
         return tuple(dict.fromkeys([*self.cond.dependencies, *self.a.dependencies, *self.b.dependencies]))
 
+    # ===========================================================================
+    # 时序算子（按 code 分组 —— 这是防未来函数的关键）
+    # ===========================================================================
 
-# ===========================================================================
-# 时序算子（按 code 分组 —— 这是防未来函数的关键）
-# ===========================================================================
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"Where({self.cond!r}, {self.a!r}, {self.b!r})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"where({self.cond.to_string()}, {self.a.to_string()}, {self.b.to_string()})"
 
 
 class _TimeSeriesOp(Expression):
@@ -383,6 +462,9 @@ class _TimeSeriesOp(Expression):
         ``groupby`` 有性能代价，但正确性优先。
     """
 
+    #: 算子名（子类覆写），用于 :meth:`to_string`。
+    op_name: str = "ts"
+
     def __init__(self, child: Expression, window: int, min_periods: int | None = None) -> None:
         """保存子表达式与窗口。"""
         if window < 1:
@@ -390,6 +472,14 @@ class _TimeSeriesOp(Expression):
         self.child = child
         self.window = int(window)
         self.min_periods = int(min_periods) if min_periods is not None else max(1, int(window) // 2)
+
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"{type(self).__name__}({self.child!r}, {self.window})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"{self.op_name}({self.child.to_string()}, {self.window})"
 
     @property
     def dependencies(self) -> Sequence[str]:
@@ -419,6 +509,10 @@ class _TimeSeriesOp(Expression):
 
 
 class Mean(_TimeSeriesOp):
+    """Mean 算子。"""
+
+    op_name = "mean"
+
     """滚动均值。"""
 
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
@@ -431,6 +525,10 @@ class Mean(_TimeSeriesOp):
 
 
 class Std(_TimeSeriesOp):
+    """Std 算子。"""
+
+    op_name = "std"
+
     """滚动标准差（样本标准差，``ddof=1``）。"""
 
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
@@ -443,6 +541,10 @@ class Std(_TimeSeriesOp):
 
 
 class Max(_TimeSeriesOp):
+    """Max 算子。"""
+
+    op_name = "max"
+
     """滚动最大值。"""
 
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
@@ -455,6 +557,10 @@ class Max(_TimeSeriesOp):
 
 
 class Min(_TimeSeriesOp):
+    """Min 算子。"""
+
+    op_name = "min"
+
     """滚动最小值。"""
 
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
@@ -467,6 +573,10 @@ class Min(_TimeSeriesOp):
 
 
 class Sum(_TimeSeriesOp):
+    """Sum 算子。"""
+
+    op_name = "sum"
+
     """滚动求和。"""
 
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
@@ -519,6 +629,15 @@ class Ref(Expression):
     def lookback(self) -> int:
         """正向偏移计入回看；负偏移是未来，回看记 0。"""
         return self.child.lookback + (self.n if self.n > 0 else 0)
+
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"Ref({self.child!r}, {self.n})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        kind = "delay" if isinstance(self, Delay) else "ref"
+        return f"{kind}({self.child.to_string()}, {self.n})"
 
 
 class Delay(Ref):
@@ -581,13 +700,33 @@ class Corr(Expression):
         """窗口计入回看。"""
         return max(self.left.lookback, self.right.lookback, self.window)
 
+    # ===========================================================================
+    # 截面算子（同一天跨标的比较 —— 逐日独立，无需 groupby 排序）
+    # ===========================================================================
 
-# ===========================================================================
-# 截面算子（同一天跨标的比较 —— 逐日独立，无需 groupby 排序）
-# ===========================================================================
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"Corr({self.left!r}, {self.right!r}, {self.window})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"corr({self.left.to_string()}, {self.right.to_string()}, {self.window})"
 
 
 class _CrossSectionOp(Expression):
+    """截面算子基类（按日期分组）。"""
+
+    #: 算子名（子类覆写）。
+    op_name: str = "cs"
+
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"{type(self).__name__}({self.child!r})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"{self.op_name}({self.child.to_string()})"
+
     """截面算子基类：**逐日**独立计算，不跨日。"""
 
     def __init__(self, child: Expression) -> None:
@@ -635,6 +774,14 @@ class ElemMax(Expression):
         """合并依赖。"""
         return tuple(dict.fromkeys([*self.a.dependencies, *self.b.dependencies]))
 
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"{type(self).__name__}({self.a!r}, {self.b!r})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"emax({self.a.to_string()}, {self.b.to_string()})"
+
 
 class ElemMin(Expression):
     """**逐元素**取小。"""
@@ -656,8 +803,20 @@ class ElemMin(Expression):
         """合并依赖。"""
         return tuple(dict.fromkeys([*self.a.dependencies, *self.b.dependencies]))
 
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"{type(self).__name__}({self.a!r}, {self.b!r})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"emin({self.a.to_string()}, {self.b.to_string()})"
+
 
 class Rank(_CrossSectionOp):
+    """Rank 算子。"""
+
+    op_name = "rank"
+
     """截面百分位秩（0~1），逐日计算。
 
     Note:
@@ -676,6 +835,10 @@ class Rank(_CrossSectionOp):
 
 
 class ZScore(_CrossSectionOp):
+    """ZScore 算子。"""
+
+    op_name = "zscore"
+
     """截面 z 分数（减均值除标准差），逐日计算。"""
 
     def evaluate(self, view: pd.DataFrame) -> pd.Series:

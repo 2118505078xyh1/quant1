@@ -69,6 +69,14 @@ FINANCE_RAW_COLUMNS: tuple[str, ...] = (
     "资产负债率",
 )
 
+#: 宽表专用的财务日期列（**DATE 类型，不是 DOUBLE**）。
+#:
+#: ``publish_date`` 是做 PIT 对齐的**唯一**依据 —— 用 ``report_date`` 会
+#: 提前知道尚未公布的财报，是回测里最典型的未来函数。旧项目的
+#: ``create_big_table`` 会写这两列，但 DDL 定义在另一个文件里，
+#: 新项目第一版漏掉了它们（实测真实库 ``stocks_data_all`` 41 列，我只有 39）。
+BIG_TABLE_DATE_COLUMNS: tuple[str, ...] = ("report_date", "publish_date")
+
 #: 财务衍生列（宽表用）。
 FINANCE_DERIVED_COLUMNS: tuple[str, ...] = (
     "PE",
@@ -98,12 +106,17 @@ FINANCE_DERIVED_COLUMNS: tuple[str, ...] = (
 )
 
 
-def ddl_market(table: str, extra: tuple[str, ...] = ()) -> str:
+def ddl_market(
+    table: str,
+    extra: tuple[str, ...] = (),
+    date_extra: tuple[str, ...] = (),
+) -> str:
     """生成行情表 DDL。
 
     Args:
         table: 表名。
-        extra: 额外列（如 ETF 的 ``iopv``/``premium``）。
+        extra: 额外 ``DOUBLE`` 列（如 ETF 的 ``iopv``/``premium``）。
+        date_extra: 额外 ``DATE`` 列（如宽表的 ``report_date``/``publish_date``）。
 
     Returns:
         str: ``CREATE TABLE IF NOT EXISTS`` 语句。
@@ -111,9 +124,14 @@ def ddl_market(table: str, extra: tuple[str, ...] = ()) -> str:
     Note:
         主键是 ``(date, code)`` —— 这保证 upsert 幂等。
         旧项目有表没建主键，导致重复数据只能靠事后 ``dedupe`` 清理。
+
+        **``date_extra`` 不能并进 ``extra``**：把 ``publish_date`` 建成
+        ``DOUBLE`` 会让 ``publish_date > date`` 这类比较在 DuckDB 里抛类型
+        错误，插进去的日期也会变成一串数字。
     """
     cols = ["date DATE NOT NULL", "code VARCHAR NOT NULL"]
     cols += [f"{c} DOUBLE" for c in (*PRICE_COLUMNS, *EXTRA_MARKET_COLUMNS, *extra)]
+    cols += [f"{c} DATE" for c in date_extra]
     body = ",\n    ".join(cols)
     return f"CREATE TABLE IF NOT EXISTS {table} (\n    {body},\n    PRIMARY KEY (date, code)\n)"
 
@@ -154,7 +172,11 @@ def ddl_industry() -> tuple[str, str]:
 ALL_DDL: dict[str, str] = {
     TABLE_STOCKS: ddl_market(TABLE_STOCKS),
     TABLE_ETF: ddl_market(TABLE_ETF, extra=ETF_EXTRA_COLUMNS),
-    TABLE_STOCKS_ALL: ddl_market(TABLE_STOCKS_ALL, extra=FINANCE_DERIVED_COLUMNS),
+    TABLE_STOCKS_ALL: ddl_market(
+        TABLE_STOCKS_ALL,
+        extra=FINANCE_DERIVED_COLUMNS,
+        date_extra=BIG_TABLE_DATE_COLUMNS,
+    ),
     TABLE_FINANCE: ddl_finance_raw(),
 }
 
@@ -180,13 +202,19 @@ def init_schema(con, verbose: bool = False) -> None:
     con.execute(d).fetchall()
 
 
-def ensure_columns(con, table: str, columns: tuple[str, ...]) -> list:
+def ensure_columns(
+    con,
+    table: str,
+    columns: tuple[str, ...],
+    date_columns: tuple[str, ...] = (),
+) -> list:
     """确保表有这些列，缺的用 ``ALTER TABLE ADD COLUMN`` 补上。
 
     Args:
         con: DuckDB 连接。
         table: 表名。
-        columns: 需要的列（全部按 ``DOUBLE`` 加）。
+        columns: 需要的 ``DOUBLE`` 列。
+        date_columns: 需要的 ``DATE`` 列。
 
     Returns:
         list[str]: 实际新增的列名。
@@ -200,9 +228,10 @@ def ensure_columns(con, table: str, columns: tuple[str, ...]) -> list:
     except Exception:  # noqa: BLE001 - 表不存在
         return []
     added = []
-    for c in columns:
+    wanted = [(c, "DOUBLE") for c in columns] + [(c, "DATE") for c in date_columns]
+    for c, dtype in wanted:
         if c not in existing:
-            con.execute(f'ALTER TABLE {table} ADD COLUMN "{c}" DOUBLE').fetchall()
+            con.execute(f'ALTER TABLE {table} ADD COLUMN "{c}" {dtype}').fetchall()
             added.append(c)
     if added:
         logger.info("表 %s 新增列: %s", table, ", ".join(added))
@@ -276,6 +305,7 @@ def dedupe(con, table: str, keys: str = "date, code") -> int:
 
 __all__ = [
     "ALL_DDL",
+    "BIG_TABLE_DATE_COLUMNS",
     "ETF_EXTRA_COLUMNS",
     "EXTRA_MARKET_COLUMNS",
     "FINANCE_DERIVED_COLUMNS",

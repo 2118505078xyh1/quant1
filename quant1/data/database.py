@@ -283,6 +283,7 @@ def load_frame(
     end: str | None = None,
     codes: Sequence[str] | None = None,
     columns: Sequence[str] | None = None,
+    code_column: str = "code",
 ) -> pd.DataFrame:
     """按条件读长表。
 
@@ -292,6 +293,8 @@ def load_frame(
         start / end: 日期范围（含）。
         codes: 限定代码。
         columns: 限定列；``None`` 表示全部。
+        code_column: 代码列名。**财务表是 ``report_code``** —— 写死 ``code``
+            会抛 ``BinderException: Referenced column "code" not found``。
 
     Returns:
         pd.DataFrame: 结果。
@@ -313,12 +316,12 @@ def load_frame(
         params.append(pd.Timestamp(end))
     if codes:
         placeholders = ", ".join("?" for _ in codes)
-        sql += f" AND code IN ({placeholders})"
+        sql += f' AND "{code_column}" IN ({placeholders})'
         params.extend(codes)
     # 自适应排序：行情表有 date+code，行业表只有 code，财报表有 report_date。
     # 写死 ORDER BY date, code 会在没有 date 列的表上抛 BinderException。
     present = set(table_columns(con, table))
-    order = [c for c in ("date", "report_date", "code") if c in present]
+    order = [c for c in ("date", "report_date", "code", "report_code") if c in present]
     if order:
         sql += " ORDER BY " + ", ".join(order)
     return con.execute(sql, params).fetch_df()

@@ -45,11 +45,11 @@
 
 | 状态 | 旧文件 | 行数 | 新文件 | 说明 |
 |---|---|---|---|---|
-| `[ ]` | `integrity.py` | 633 | `data/integrity.py` | 数据完整性检查 |
-| `[ ]` | `freshness.py` | 383 | `data/freshness.py` | 数据新鲜度 |
+| `[x]` | `integrity.py` | 633 | `data/integrity.py` | 7 项完整性守卫 |
+| `[x]` | `freshness.py` | 383 | `data/freshness.py` | 新鲜度快照 |
 | `[ ]` | `compact_history.py` | 321 | `data/compact.py` | 历史压缩 |
 | `[ ]` | `compact_stocks_table.py` | 167 | `data/compact.py` | 表压缩 |
-| `[ ]` | `create_big_table.py` | 513 | `data/big_table.py` | 宽表构建 |
+| `[x]` | `create_big_table.py` | 513 | `data/big_table.py` | 宽表 + PIT + 增量 |
 | `[ ]` | `rebuild_database.py` | 116 | `data/rebuild.py` | 重建库 |
 | `[ ]` | `stock_screen.py` | 441 | `data/screen.py` | 粗筛池 |
 
@@ -171,7 +171,7 @@
 
 ## 当前进度
 
-- 已完成：**17 / 109 个文件**
-- 已完成行数：约 7,200 / 36,158（19.9%）
-- 测试：187 个通过（+7 network 单独跑）
-- 下一批：数据维护（integrity 633 / freshness 383 / compact 488 / big_table 513）
+- 已完成：**20 / 109 个文件**
+- 已完成行数：约 8,700 / 36,158（24.1%）
+- 测试：270 个通过（+7 network 单独跑）
+- 下一批：数据压缩（compact 488）+ update_all 调度（835）+ 回测引擎

@@ -216,6 +216,44 @@ def row_count(con, table: str, where: str = "") -> int:
     return int(con.execute(sql).fetchall()[0][0] or 0)
 
 
+def run_safe(con, sql: str, params=None):
+    """执行查询，异常时返回空列表（**仅用于探测**）。
+
+    Args:
+        con: 连接。
+        sql: 语句。
+        params: 参数。
+
+    Returns:
+        list: 结果行；出错返回 ``[]``。
+
+    Note:
+        **只用于「表存不存在」这类探测**。业务查询出错必须暴露 ——
+        静默返回空会把 bug 伪装成「数据本来就没有」。
+    """
+    try:
+        return con.execute(sql, list(params) if params else []).fetchall()
+    except Exception:  # noqa: BLE001 - 探测语义
+        return []
+
+
+def table_exists_quiet(con, table: str) -> bool:
+    """表是否存在（不抛异常）。
+
+    Args:
+        con: 连接。
+        table: 表名。
+
+    Returns:
+        bool: 存在为 ``True``。
+
+    Note:
+        数据层内部用，避免导入 :mod:`quant1.data.schema` 形成环。
+    """
+    rows = run_safe(con, "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ?", [table])
+    return bool(rows and rows[0][0])
+
+
 def table_columns(con, table: str) -> list[str]:
     """列名列表。
 
@@ -399,8 +437,10 @@ __all__ = [
     "merge_frames_by_code",
     "required_scalar",
     "run",
+    "run_safe",
     "row_count",
     "scalar",
     "table_columns",
+    "table_exists_quiet",
     "upsert",
 ]

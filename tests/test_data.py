@@ -366,3 +366,67 @@ class TestSinaAgainstLegacy:
         last = frame.iloc[-1]
         assert last["close"] == pytest.approx(1.548)
         assert last["hfq_close"] == pytest.approx(1.548)
+
+
+# ===========================================================================
+# V8 上下文：进程退出不能挂死
+# ===========================================================================
+
+
+class TestV8Exit:
+    """MiniRacer 的 V8 isolate 必须显式释放，否则**进程退出时挂死**。
+
+    这个 bug 的症状非常隐蔽：脚本打印完所有结果，`print("DONE")` 也输出了，
+    但进程不退出，被 timeout 杀掉（退出码 124）。跑 pytest 完全发现不了
+    ——pytest 进程本来就长驻。
+    """
+
+    def test_atexit_release_is_registered(self):
+        """首次建 V8 上下文时必须注册退出清理。"""
+        pytest.importorskip("py_mini_racer")
+        sina_stock._js_atexit_registered = False
+        try:
+            sina_stock._js_context()
+            assert sina_stock._js_atexit_registered is True
+        finally:
+            sina_stock._js_atexit_registered = False
+
+    def test_release_clears_thread_local(self):
+        """释放后线程本地不应再持有上下文。"""
+        pytest.importorskip("py_mini_racer")
+        sina_stock._js_context()
+        assert getattr(sina_stock._js_local, "ctx", None) is not None
+        sina_stock._release_js_contexts()
+        assert getattr(sina_stock._js_local, "ctx", None) is None
+
+    def test_release_is_safe_when_never_created(self):
+        """没建过上下文时调用不该抛（atexit 是无条件注册的）。"""
+        sina_stock._release_js_contexts()
+
+    @pytest.mark.network
+    def test_subprocess_exits_cleanly(self):
+        """**端到端回归**：起一个子进程抓 ETF，必须在超时前自己退出。
+
+        Note:
+            这是唯一能抓住「退出挂死」的测试形态 —— 必须在**独立进程**里跑，
+            且要检查退出码而不只是输出。
+        """
+        import subprocess
+        import sys
+
+        code = (
+            f"import sys; sys.path.insert(0, r'{str(_repo_root())}');"
+            "from quant1.data import etf as E;"
+            "E.fetch_etf('512690', '2024-01-01', '2024-02-01');"
+            "print('OK')"
+        )
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=90)
+        assert result.returncode == 0, f"子进程退出码 {result.returncode}（124 类超时=挂死）\nstderr: {result.stderr[-800:]}"
+        assert "OK" in result.stdout
+
+
+def _repo_root():
+    """仓库根目录（tests/ 的上一级）。"""
+    import pathlib
+
+    return pathlib.Path(__file__).resolve().parent.parent

@@ -20,24 +20,24 @@
 | `[x]` | `database.py`(原 duckdb_database) | 598 | `data/database.py` | 连接复用、路径、表操作 |
 | `[x]` | `http_client.py` | 215 | `data/http.py` | 重试 + 明确异常 |
 | `[x]` | `market_clock.py` | 237 | `data/clock.py` | 交易日历实例化 + 纯函数闸门 |
-| `[ ]` | `db_utils.py` | 85 | `data/database.py` | scalar/required_scalar/row_count |
-| `[ ]` | `get_alldata_from_db.py` | 89 | `data/database.py` | 按 code 取 DataFrame |
-| `[ ]` | `dayan.py` schema | — | `data/schema.py` | 表结构集中定义 |
+| `[x]` | `db_utils.py` | 85 | `data/database.py` | scalar/required_scalar/row_count |
+| `[x]` | `get_alldata_from_db.py` | 89 | `data/database.py` | load_frame/load_wide/merge_frames_by_code |
+| `[x]` | `dayan.py` schema | — | `data/schema.py` | 表结构集中定义 + 增量加列 |
 
 ## 第二批：数据抓取（`quant1/data/fetch/`）
 
 | 状态 | 旧文件 | 行数 | 新文件 | 说明 |
 |---|---|---|---|---|
-| `[ ]` | `stock_a_sina.py` | 475 | `fetch/sina_stock.py` | 个股日线 |
-| `[ ]` | `JavaScript_sina.py` | 446 | `fetch/sina_js.py` | 新浪 JS 变量解析 |
+| `[x]` | `stock_a_sina.py` | 475 | `fetch/sina_stock.py` | 个股日线 |
+| `[x]` | `JavaScript_sina.py` | 446 | `data/_sina_js.py` | V8 解码 + atexit 释放 |
 | `[ ]` | `finance_sina.py` | 154 | `fetch/sina_finance.py` | 财务摘要 |
 | `[ ]` | `finance_ths.py` | 251 | `fetch/ths_finance.py` | 同花顺财务 |
 | `[ ]` | `download_finance.py` | 270 | `fetch/finance.py` | 财务下载调度 |
-| `[ ]` | `get_code.py` | 460 | `fetch/codes.py` | 代码池 |
-| `[ ]` | `delisted.py` | 307 | `fetch/delisted.py` | 退市股 |
+| `[x]` | `get_code.py` | 460 | `data/codes.py` | 代码池 + 完整交易日判据 |
+| `[x]` | `delisted.py` | 307 | `data/codes.py` | DelistedInfo/DelistedPool |
 | `[ ]` | `fetch_industry.py` | 334 | `fetch/industry.py` | 行业分类抓取 |
 | `[ ]` | `industry_sectors.py` | 474 | `fetch/sectors.py` | 板块数据 |
-| `[ ]` | `update_etf.py` | 296 | `fetch/etf.py` | ETF 抓取 |
+| `[x]` | `update_etf.py` | 296 | `data/etf.py` | ETF 抓取 + 覆盖率 |
 | `[ ]` | `update_all.py` | 835 | `fetch/pipeline.py` | 全量更新调度 |
 | `[ ]` | `update_finance.py` | 795 | `fetch/finance_pipeline.py` | 财务更新调度 |
 
@@ -171,6 +171,7 @@
 
 ## 当前进度
 
-- 已完成：**9 / 109 个文件**
-- 已完成行数：约 3,600 / 36,158
-- 下一批：第一批剩余（schema / db_utils）+ 第二批数据抓取
+- 已完成：**13 / 109 个文件**
+- 已完成行数：约 5,700 / 36,158（15.8%）
+- 测试：113 个通过（+3 network 单独跑）
+- 下一批：财务抓取（finance_sina / finance_ths / download_finance）+ 行业 + 更新调度

@@ -28,6 +28,8 @@
 from __future__ import annotations
 
 import ast
+import atexit
+import gc
 import logging
 import threading
 
@@ -50,6 +52,39 @@ URL_FACTOR = "https://finance.sina.com.cn/realstock/company/{symbol}/{method}.js
 #: （``partition_address_space.cc Check failed``）。
 _js_lock = threading.Lock()
 _js_local = threading.local()
+_js_atexit_registered = False
+
+
+def _release_js_contexts() -> None:
+    """解释器退出前释放 V8 上下文，**避免进程挂死**。
+
+    Note:
+        **这是必须的，不是可选优化。** MiniRacer 0.14 的实例若在**主线程**
+        创建，解释器退出时析构会卡住 —— 实测脚本已打印完所有结果、
+        退出码却是 124（被 timeout 杀死）。
+
+        复现：
+        ``python -c "import py_mini_racer; py_mini_racer.MiniRacer()"``
+        永不返回，必须 Ctrl-C。在线程里创建则正常。
+
+        抓取路径常从线程池调用（子线程退出时随线程销毁），但单只抓取
+        会走主线程，因此首次建上下文时注册本清理。
+    """
+    ctx = getattr(_js_local, "ctx", None)
+    if ctx is not None:
+        try:
+            del _js_local.ctx
+        except AttributeError:  # pragma: no cover
+            pass
+    gc.collect()
+
+
+def _ensure_atexit_release() -> None:
+    """首次创建 V8 上下文时注册退出清理（只注册一次）。"""
+    global _js_atexit_registered
+    if not _js_atexit_registered:
+        atexit.register(_release_js_contexts)
+        _js_atexit_registered = True
 
 
 def _new_js_context():
@@ -78,6 +113,7 @@ def _js_context():
     """
     ctx = getattr(_js_local, "ctx", None)
     if ctx is None:
+        _ensure_atexit_release()
         with _js_lock:
             ctx = _new_js_context()
         _js_local.ctx = ctx

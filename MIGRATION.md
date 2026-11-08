@@ -75,9 +75,9 @@
 | `[ ]` | `formula_kernels.py` | 216 | `factors/kernels.py` | 7 个 kernel |
 | `[ ]` | `formula_panel.py` | 201 | `factors/panel.py` | 面板构造 |
 | `[ ]` | `registry.py` | 589 | `factors/registry.py` | 因子元数据 |
-| `[ ]` | `factor_ic.py` | 848 | `factors/ic.py` | IC/IR 计算 |
+| `[x]` | `factor_ic.py` | 848 | `factors/ic.py` | IC/IR（全市场逐位一致） |
 | `[ ]` | `ic_confidence.py` | 227 | `factors/ic_confidence.py` | 置信区间 |
-| `[ ]` | `multiple_testing.py` | 269 | `factors/multiple_testing.py` | 多重检验 |
+| `[x]` | `multiple_testing.py` | 269 | `factors/multiple_testing.py` | Bonferroni/Holm/BHY |
 | `[ ]` | `cross_section.py` | 404 | `factors/cross_section.py` | 截面处理 |
 | `[ ]` | `factor_store.py` | 1040 | `factors/store.py` | 因子存储 |
 | `[ ]` | `factor_dashboard.py` | 2173 | `factors/dashboard.py` | 看板（拆分） |
@@ -171,7 +171,7 @@
 
 ## 当前进度
 
-- 已完成：**24 / 109 个文件**
-- 已完成行数：约 10,600 / 36,158（29.3%）
-- 测试：361 个通过（+7 network 单独跑）
-- 下一批：因子层（factor_ic 848 / registry 589 / formula_alphas 981）+ 回测策略类
+- 已完成：**26 / 109 个文件**
+- 已完成行数：约 11,700 / 36,158（32.4%）
+- 测试：442 个通过（+7 network 单独跑）
+- 下一批：registry（589）+ formula_alphas（981）+ 分组回测（813）

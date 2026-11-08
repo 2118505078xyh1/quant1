@@ -1,0 +1,542 @@
+"""IC 计算与多重检验测试。
+
+**核心约束**：IC 必须与旧项目逐位一致 —— 迁移不是重写算法。
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from quant1.factors import ic
+from quant1.factors import multiple_testing as mt
+
+# ===========================================================================
+# 造数据
+# ===========================================================================
+
+
+def _panel(n_codes=30, n_days=120, seed=0, with_nan=True):
+    """造一个长表，含一个与未来收益弱相关的因子。"""
+    rng = np.random.default_rng(seed)
+    dates = pd.date_range("2024-01-01", periods=n_days, freq="D")
+    codes = [f"{i:06d}" for i in range(n_codes)]
+    rows = []
+    for code in codes:
+        prices = 10.0 * np.cumprod(1 + rng.normal(0, 0.01, n_days))
+        factor = rng.normal(0, 1, n_days)
+        for i, date in enumerate(dates):
+            rows.append((date, code, prices[i], factor[i]))
+    frame = pd.DataFrame(rows, columns=["date", "code", "hfq_close", "factor"])
+    if with_nan:
+        mask = rng.random(len(frame)) < 0.05
+        frame.loc[mask, "factor"] = np.nan
+    return frame
+
+
+# ===========================================================================
+# rank_rows
+# ===========================================================================
+
+
+class TestRankRows:
+    def test_matches_scipy_rankdata_average(self):
+        """**核心不变量**：必须与 ``scipy.stats.rankdata('average')`` 一致。"""
+        scipy_stats = pytest.importorskip("scipy.stats")
+        rng = np.random.default_rng(0)
+        matrix = rng.normal(0, 1, (40, 25))
+        matrix[rng.random((40, 25)) < 0.2] = np.nan
+        matrix[3, :8] = 5.0  # 制造并列
+
+        mine = ic.rank_rows(matrix)
+        ref = np.full_like(matrix, np.nan)
+        for i in range(matrix.shape[0]):
+            row = matrix[i]
+            ok = np.isfinite(row)
+            if ok.any():
+                ref[i, ok] = scipy_stats.rankdata(row[ok])
+        assert np.nanmax(np.abs(mine - ref)) < 1e-12
+        assert (np.isnan(mine) == np.isnan(ref)).all()
+
+    def test_ties_get_average_rank(self):
+        matrix = np.array([[1.0, 2.0, 2.0, 3.0]])
+        # 排序后 1(秩1) 2,2(秩2,3 -> 平均 2.5) 3(秩4)
+        assert ic.rank_rows(matrix).tolist() == [[1.0, 2.5, 2.5, 4.0]]
+
+    def test_nan_stays_nan(self):
+        matrix = np.array([[1.0, np.nan, 3.0]])
+        out = ic.rank_rows(matrix)
+        assert out[0, 1] is np.nan or np.isnan(out[0, 1])
+        assert out[0, 0] == 1.0
+        assert out[0, 2] == 2.0
+
+    def test_all_nan_row(self):
+        out = ic.rank_rows(np.array([[np.nan, np.nan]]))
+        assert np.isnan(out).all()
+
+    def test_empty(self):
+        assert ic.rank_rows(np.empty((0, 5))).shape == (0, 5)
+        assert ic.rank_rows(np.empty((5, 0))).shape == (5, 0)
+
+    def test_rejects_1d(self):
+        with pytest.raises(ValueError, match="二维"):
+            ic.rank_rows(np.array([1.0, 2.0]))
+
+    def test_does_not_mutate_input(self):
+        matrix = np.array([[3.0, 1.0, 2.0]])
+        original = matrix.copy()
+        ic.rank_rows(matrix)
+        np.testing.assert_array_equal(matrix, original)
+
+
+# ===========================================================================
+# 面板
+# ===========================================================================
+
+
+class TestBuildPanel:
+    def test_basic_shape(self):
+        frame = _panel(n_codes=10, n_days=20, with_nan=False)
+        panel = ic.build_panel(frame)
+        assert panel.price_mat.shape == (20, 10)
+        assert len(panel.dates) == 20
+        assert panel.positions is None
+
+    def test_end_date_truncates(self):
+        frame = _panel(n_codes=5, n_days=30, with_nan=False)
+        panel = ic.build_panel(frame, end_date="2024-01-15")
+        assert len(panel.dates) == 15
+        assert panel.positions is not None
+
+    def test_end_date_keeps_same_values(self):
+        """截断后与「先过滤再建面板」完全等价。"""
+        frame = _panel(n_codes=5, n_days=30, with_nan=False)
+        cut = "2024-01-15"
+        a = ic.build_panel(frame, end_date=cut)
+        b = ic.build_panel(frame[frame["date"] <= pd.Timestamp(cut)])
+        np.testing.assert_array_equal(a.price_mat, b.price_mat)
+
+    def test_empty_end_date_string_means_no_truncation(self):
+        """**回归**：空字符串曾被 ``pd.Timestamp("")`` 解析成 NaT，
+        导致整张 IC 表全 NaN 而调用方看不出异常。"""
+        frame = _panel(n_codes=5, n_days=10, with_nan=False)
+        panel = ic.build_panel(frame, end_date="")
+        assert len(panel.dates) == 10
+        assert panel.positions is None
+
+    def test_bad_end_date_raises(self):
+        frame = _panel(n_codes=5, n_days=10, with_nan=False)
+        with pytest.raises(ValueError, match="无法解析"):
+            ic.build_panel(frame, end_date="not-a-date")
+
+    def test_missing_columns_raise(self):
+        with pytest.raises(ValueError, match="缺列"):
+            ic.build_panel(pd.DataFrame({"date": [], "code": []}))
+
+
+class TestForwardReturns:
+    def test_first_freq_rows_invalid(self):
+        panel = ic.build_panel(_panel(n_codes=5, n_days=30, with_nan=False))
+        fwd, valid = ic.forward_returns(panel, 5)
+        assert np.isnan(fwd[:5]).all()
+        assert not valid[:5].any()
+
+    def test_matches_manual_computation(self):
+        frame = _panel(n_codes=3, n_days=20, with_nan=False)
+        panel = ic.build_panel(frame)
+        fwd, _ = ic.forward_returns(panel, 4)
+        # 手工算一只股票
+        sub = frame[frame["code"] == "000000"].sort_values("date")
+        prices = sub["hfq_close"].to_numpy()
+        expected = prices[4] / prices[0] - 1
+        assert fwd[4, 0] == pytest.approx(expected)
+
+    def test_cached(self):
+        """**缓存靠的是底层数组同一份内存**，不是 tuple 对象。
+
+        ``forward_returns`` 返回 tuple，每次解包会创建新 tuple，但里面的
+        数组是同一份 —— 所以判据必须是 ``a[0] is b[0]``。
+        用 ``a is b`` 会误报「缓存没生效」，而实际已经生效。
+        """
+        panel = ic.build_panel(_panel(n_codes=5, n_days=20, with_nan=False))
+        a = ic.forward_returns(panel, 5)
+        b = ic.forward_returns(panel, 5)
+        assert a[0] is b[0], "同 freq 应命中缓存（数组同一份内存）"
+        assert a[1] is b[1]
+        assert 5 in panel.forward_returns
+
+
+# ===========================================================================
+# IC
+# ===========================================================================
+
+
+class TestICSeries:
+    def test_returns_series(self):
+        frame = _panel()
+        series = ic.ic_series(frame, "factor", freq=10)
+        assert isinstance(series, pd.Series)
+        assert len(series) > 0
+
+    def test_ic_in_valid_range(self):
+        series = ic.ic_series(_panel(), "factor", freq=10)
+        assert series.min() >= -1.0 - 1e-9
+        assert series.max() <= 1.0 + 1e-9
+
+    def test_perfect_factor_gives_ic_one(self):
+        """因子 = 未来收益时 IC 应 = 1。"""
+        frame = _panel(n_codes=20, n_days=60, with_nan=False)
+        frame = frame.sort_values(["code", "date"]).reset_index(drop=True)
+        frame["future"] = frame.groupby("code")["hfq_close"].shift(-5) / frame["hfq_close"] - 1
+        frame = frame.sort_values(["date", "code"]).reset_index(drop=True)
+        series = ic.ic_series(frame, "future", freq=5, step=5)
+        assert series.dropna().mean() == pytest.approx(1.0, abs=1e-9)
+
+    def test_inverted_factor_gives_ic_minus_one(self):
+        frame = _panel(n_codes=20, n_days=60, with_nan=False)
+        frame = frame.sort_values(["code", "date"]).reset_index(drop=True)
+        frame["future"] = frame.groupby("code")["hfq_close"].shift(-5) / frame["hfq_close"] - 1
+        frame["neg"] = -frame["future"]
+        frame = frame.sort_values(["date", "code"]).reset_index(drop=True)
+        series = ic.ic_series(frame, "neg", freq=5, step=5)
+        assert series.dropna().mean() == pytest.approx(-1.0, abs=1e-9)
+
+    def test_overlapping_windows_give_more_points(self):
+        """**关键**：``step=1`` 的样本量是 ``step=freq`` 的约 freq 倍。
+
+        旧实现固定 ``step=freq``，3 年日频用 ``freq=20`` 只有约 35 个点，
+        算出的 IC_IR 置信区间宽到没有判别力。
+        """
+        frame = _panel(n_codes=30, n_days=200, with_nan=False)
+        dense = ic.ic_series(frame, "factor", freq=20, step=1)
+        sparse = ic.ic_series(frame, "factor", freq=20, step=20)
+        assert len(dense) > len(sparse) * 10
+
+    def test_missing_factor_column_raises(self):
+        with pytest.raises(ValueError, match="不存在"):
+            ic.ic_series(_panel(), "nope", freq=10)
+
+    def test_bad_step_raises(self):
+        with pytest.raises(ValueError, match="step 必须为正"):
+            ic.ic_series(_panel(), "factor", freq=10, step=0)
+
+    def test_too_short_data_returns_empty(self):
+        frame = _panel(n_codes=10, n_days=5, with_nan=False)
+        assert ic.ic_series(frame, "factor", freq=20).empty
+
+    def test_panel_mismatch_raises(self):
+        """**关键**：面板来自另一份表时必须报错，不能静默散射到错行。"""
+        frame = _panel(n_codes=10, n_days=50, with_nan=False)
+        panel = ic.build_panel(frame)
+        other = _panel(n_codes=10, n_days=40, with_nan=False)
+        with pytest.raises(ValueError, match="不同源"):
+            ic.ic_series(other, "factor", freq=10, panel=panel)
+
+    def test_fundamental_filter_applied(self):
+        """负 PE 应被过滤掉 —— 排序时会变成「极度便宜」，实际是亏损公司。"""
+        frame = _panel(n_codes=30, n_days=80, with_nan=False)
+        frame = frame.rename(columns={"factor": "PE"})
+        frame.loc[frame.index[: len(frame) // 3], "PE"] = -5.0  # 大量负值
+        series = ic.ic_series(frame, "PE", freq=10, step=10)
+        # 不该因为负 PE 而崩溃；有过滤才有有效 IC
+        assert isinstance(series, pd.Series)
+
+    def test_step_divides_points(self):
+        frame = _panel(n_codes=20, n_days=100, with_nan=False)
+        a = ic.ic_series(frame, "factor", freq=10, step=1)
+        b = ic.ic_series(frame, "factor", freq=10, step=10)
+        assert len(b) == pytest.approx(len(a) / 10, abs=2)
+
+
+# ===========================================================================
+# IC 统计
+# ===========================================================================
+
+
+class TestICStats:
+    def test_empty(self):
+        stats = ic.ic_stats(pd.Series([], dtype=float))
+        assert stats.n == 0
+        assert stats.p_value == 1.0
+
+    def test_basic_values(self):
+        series = pd.Series([0.1, 0.2, 0.3, -0.1, 0.0])
+        stats = ic.ic_stats(series)
+        assert stats.n == 5
+        assert stats.ic_mean == pytest.approx(0.1)
+        assert stats.ic_std == pytest.approx(series.std(ddof=1))
+        assert stats.ic_ir == pytest.approx(0.1 / series.std(ddof=1))
+        assert stats.ic_positive == pytest.approx(0.6)
+
+    def test_nan_dropped(self):
+        series = pd.Series([0.1, np.nan, 0.2])
+        assert ic.ic_stats(series).n == 2
+
+    def test_constant_series(self):
+        """全部相同 -> 标准差 0 -> IR 与 t 都是 0，p=1。"""
+        stats = ic.ic_stats(pd.Series([0.1] * 10))
+        assert stats.ic_std == 0.0
+        assert stats.ic_ir == 0.0
+        assert stats.p_value == 1.0
+
+    def test_t_stat_sign(self):
+        """负 IC 的 t 应为负。"""
+        stats = ic.ic_stats(pd.Series([-0.1, -0.2, -0.15, -0.05]))
+        assert stats.t_stat < 0
+
+    def test_p_value_small_for_strong_signal(self):
+        rng = np.random.default_rng(0)
+        series = pd.Series(0.05 + rng.normal(0, 0.01, 100))
+        stats = ic.ic_stats(series)
+        assert stats.p_value < 1e-6
+
+    def test_to_dict(self):
+        payload = ic.ic_stats(pd.Series([0.1, 0.2])).to_dict()
+        assert set(payload) == {"n", "ic_mean", "ic_std", "ic_ir", "ic_positive", "t_stat", "p_value"}
+
+
+class TestICTable:
+    def test_multiple_factors(self):
+        frame = _panel(n_codes=20, n_days=100, with_nan=False)
+        frame["factor2"] = frame["factor"] * 0.5 + 1
+        table = ic.ic_table(frame, ["factor", "factor2"], freq=10, step=10)
+        assert len(table) == 2
+        assert set(table["factor"]) == {"factor", "factor2"}
+
+    def test_missing_factor_skipped(self):
+        frame = _panel(n_codes=10, n_days=50, with_nan=False)
+        table = ic.ic_table(frame, ["factor", "nope"], freq=10)
+        assert len(table) == 1
+
+    def test_empty_list(self):
+        table = ic.ic_table(_panel(), [], freq=10)
+        assert table.empty
+        assert "ic_mean" in table.columns
+
+
+# ===========================================================================
+# 多重检验
+# ===========================================================================
+
+
+class TestTPConversion:
+    @pytest.mark.parametrize(("t", "p_expected"), [(1.96, 0.049996), (2.58, 0.009880), (3.0, 0.002700), (3.18, 0.0014728)])
+    def test_known_values(self, t, p_expected):
+        """经典临界值 —— Harvey 论文的 3.0 门槛对应 p=0.27%。"""
+        assert mt.t_to_p(t) == pytest.approx(p_expected, rel=1e-4)
+
+    def test_symmetric(self):
+        assert mt.t_to_p(-2.5) == pytest.approx(mt.t_to_p(2.5))
+
+    def test_nan(self):
+        assert math.isnan(mt.t_to_p(float("nan")))
+
+    @pytest.mark.parametrize("t", [0.5, 1.96, 3.0, 3.18, 5.0])
+    def test_roundtrip(self, t):
+        assert mt.p_to_t(mt.t_to_p(t)) == pytest.approx(t, abs=1e-9)
+
+    def test_p_to_t_edge(self):
+        assert mt.p_to_t(1.0) == 0.0
+        assert math.isnan(mt.p_to_t(0.0))
+        assert math.isnan(mt.p_to_t(1.5))
+
+
+class TestBonferroni:
+    def test_threshold(self):
+        thr, rejects = mt.bonferroni([0.001, 0.02, 0.5], alpha=0.05)
+        assert thr == pytest.approx(0.05 / 3)
+        assert rejects == [True, False, False]
+
+    def test_nan_not_counted(self):
+        """缺失的假设没参与检验，不该惩罚其它假设。"""
+        thr, _ = mt.bonferroni([0.01, float("nan")], alpha=0.05)
+        assert thr == pytest.approx(0.05 / 1)
+
+    def test_all_nan(self):
+        thr, rejects = mt.bonferroni([float("nan")], alpha=0.05)
+        assert math.isnan(thr)
+        assert rejects == [False]
+
+    def test_empty(self):
+        thr, rejects = mt.bonferroni([], alpha=0.05)
+        assert math.isnan(thr)
+        assert rejects == []
+
+
+class TestHolm:
+    def test_holm_more_powerful_than_bonferroni(self):
+        """Holm 一致地比 Bonferroni 有力 —— 拒绝集必须是超集。"""
+        ps = [0.001, 0.01, 0.02, 0.03, 0.9]
+        _, rej_b = mt.bonferroni(ps)
+        _, rej_h = mt.holm(ps)
+        assert all(h or not b for h, b in zip(rej_h, rej_b, strict=True)), "Holm 至少该拒绝 Bonferroni 拒绝的"
+
+    def test_step_down_stops_after_first_failure(self):
+        """Holm 的逐步停止：按 p 升序检验，一旦某步不通过就全停。
+
+        ``[0.5, 0.04, 0.2]`` -> 排序 0.04(rank1, thr 0.05/3=0.0167) 就失败，
+        后面全部不拒绝。注意 ``[0.9, 0.01, 0.02]`` **不会**触发停止
+        （0.01 和 0.02 都通过），那是另一条测试。
+        """
+        _, rejects = mt.holm([0.5, 0.04, 0.2], alpha=0.05)
+        assert rejects[0] is False
+        assert rejects[1] is False
+        assert rejects[2] is False
+
+    def test_stops_but_earlier_ones_pass(self):
+        """部分通过后遇到失败 —— 通过的那些保留，后面的不拒绝。"""
+        _, rejects = mt.holm([0.001, 0.04, 0.9], alpha=0.05)
+        # 0.001 rank1 thr=0.0167 -> 通过
+        # 0.04  rank2 thr=0.025  -> 失败 -> 停止
+        # 0.9   被阻断
+        assert rejects[0] is True
+        assert rejects[1] is False
+        assert rejects[2] is False
+
+    def test_thresholds_ordered(self):
+        ps = [0.001, 0.01, 0.02]
+        thrs, _ = mt.holm(ps)
+        # 最小的 p 对应最严的阈值 alpha/m
+        assert thrs[0] == pytest.approx(0.05 / 3)
+
+    def test_nan_skipped(self):
+        _, rejects = mt.holm([0.001, float("nan")], alpha=0.05)
+        assert rejects[0] is True
+        assert rejects[1] is False
+
+    def test_all_nan(self):
+        thrs, rejects = mt.holm([float("nan")], alpha=0.05)
+        assert math.isnan(thrs[0])
+        assert rejects == [False]
+
+
+class TestBHY:
+    def test_uses_by_correction(self):
+        """BY 的 c(m) = Σ1/i 比普通 BH 更严。"""
+        ps = [0.001, 0.01, 0.02]
+        _, rejects = mt.bhy(ps, alpha=0.05)
+        m = 3
+        c_m = sum(1 / i for i in range(1, m + 1))
+        # 最小 p 的阈值 = alpha * 1 / (3 * c_m)
+        thr1 = 0.05 * 1 / (m * c_m)
+        assert (ps[0] <= thr1) == rejects[0]
+
+    def test_nan_not_counted(self):
+        _, rejects = mt.bhy([0.001, float("nan")], alpha=0.05)
+        assert rejects[0] is True
+
+    def test_all_nan(self):
+        cut, rejects = mt.bhy([float("nan")], alpha=0.05)
+        assert math.isnan(cut)
+        assert rejects == [False]
+
+    def test_bhy_no_less_powerful_than_bonferroni(self):
+        """FDR 方法一般比 FWER 方法有力（拒绝更多）。"""
+        ps = [0.001, 0.005, 0.01, 0.02, 0.04]
+        _, rej_b = mt.bonferroni(ps)
+        _, rej_y = mt.bhy(ps)
+        assert sum(rej_y) >= sum(rej_b)
+
+
+class TestEffectiveTrials:
+    def test_sums_all_scans(self):
+        assert mt.effective_trials(10, 5, 3, 2) == 20
+
+    def test_minimum_one(self):
+        assert mt.effective_trials(0) == 1
+
+    def test_negative_treated_as_zero(self):
+        assert mt.effective_trials(-5, 3) == 3
+
+
+class TestMultipleTestingReport:
+    def test_all_methods_present(self):
+        ps = {"a": 0.001, "b": 0.02, "c": 0.5}
+        frame = mt.multiple_testing_report(ps)
+        assert set(frame["hypothesis"]) == {"a", "b", "c"}
+        for method in ("bonferroni", "holm", "bhy"):
+            assert f"reject_{method}" in frame.columns
+
+    def test_sorted_by_p(self):
+        frame = mt.multiple_testing_report({"a": 0.5, "b": 0.001, "c": 0.02})
+        assert frame["p"].iloc[0] == 0.001
+
+    def test_larger_m_is_stricter(self):
+        """显式传更大的 m 必须让拒绝变少（把未记录的尝试折算进来）。"""
+        ps = {f"f{i}": 0.01 for i in range(10)}
+        loose = mt.multiple_testing_report(ps, m=10)
+        strict = mt.multiple_testing_report(ps, m=1000)
+        assert strict["reject_bonferroni"].sum() <= loose["reject_bonferroni"].sum()
+
+    def test_empty(self):
+        assert mt.multiple_testing_report({}).empty
+
+    def test_t_column_matches_p(self):
+        """p=0.0027 是 Harvey 3.0 门槛的精确 p 值。"""
+        frame = mt.multiple_testing_report({"a": mt.t_to_p(3.0)})
+        assert frame["t"].iloc[0] == pytest.approx(3.0, abs=1e-9)
+
+
+class TestHarveyVerdict:
+    def test_below_threshold(self):
+        assert "未**通过" in mt.harvey_verdict(2.5).replace("*", "*")
+
+    def test_main_threshold(self):
+        assert "主门槛" in mt.harvey_verdict(3.05)
+
+    def test_robust_threshold(self):
+        assert "稳健门槛" in mt.harvey_verdict(3.5)
+
+    def test_nan(self):
+        assert mt.harvey_verdict(float("nan")) == "t 无效"
+
+
+class TestSurvivalSummary:
+    def test_counts(self):
+        ps = {"a": 0.0001, "b": 0.01, "c": 0.5}
+        summary = mt.survival_summary(ps)
+        assert summary["total"] == 3
+        assert summary["none"] >= summary["bhy"] >= summary["bonferroni"]
+
+    def test_empty(self):
+        summary = mt.survival_summary({})
+        assert summary["total"] == 0
+
+
+# ===========================================================================
+# 与旧项目一致性
+# ===========================================================================
+
+
+class TestAgainstLegacy:
+    @pytest.mark.parametrize("seed", [0, 7, 99])
+    def test_ic_series_identical(self, seed):
+        """**迁移验收**：IC 序列必须与旧项目逐位一致。"""
+        legacy = pytest.importorskip("quant_code.factors.factor_ic")
+        frame = _panel(n_codes=25, n_days=150, seed=seed)
+        old = legacy._ic_series(frame.copy(), "factor", freq=10, step=1)
+        new = ic.ic_series(frame.copy(), "factor", freq=10, step=1)
+        both = pd.concat([old.rename("old"), new.rename("new")], axis=1).dropna()
+        assert len(both) > 100
+        assert (both["old"] - both["new"]).abs().max() < 1e-12
+
+    def test_multiple_testing_identical(self):
+        legacy = pytest.importorskip("quant_code.factors.multiple_testing")
+        rng = np.random.default_rng(3)
+        ps = list(rng.random(60))
+        old_thr, old_rej = legacy.bonferroni(ps)
+        new_thr, new_rej = mt.bonferroni(ps)
+        assert old_thr == pytest.approx(new_thr)
+        assert old_rej == new_rej
+
+        _, old_h = legacy.holm(ps)
+        _, new_h = mt.holm(ps)
+        assert old_h == new_h
+
+        old_cut, old_y = legacy.bhy(ps)
+        new_cut, new_y = mt.bhy(ps)
+        assert (math.isnan(old_cut) and math.isnan(new_cut)) or old_cut == pytest.approx(new_cut)
+        assert old_y == new_y

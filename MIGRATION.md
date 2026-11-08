@@ -83,7 +83,7 @@
 | `[ ]` | `factor_dashboard.py` | 2173 | `factors/dashboard.py` | 看板（拆分） |
 | `[ ]` | `full_market.py` | 598 | `factors/full_market.py` | 全市场扫描 |
 | `[x]` | `group_engine.py` | 813 | `factors/groups.py` | 分组回测（含涨跌停掩码） |
-| `[ ]` | `portfolio_opt.py` | 338 | `factors/portfolio.py` | 组合优化 |
+| `[x]` | `portfolio_opt.py` | 338 | `factors/portfolio.py` | 4 种权重方法（逐位一致） |
 | `[ ]` | `position_sizing.py` | 389 | `engine/sizing.py` | 仓位（已迁移） |
 | `[ ]` | `backtest_audit.py` | 276 | `factors/audit.py` | 回测审计 |
 | `[ ]` | `etf_universe.py` | 442 | `factors/universe.py` | ETF 池 |
@@ -171,8 +171,8 @@
 
 ## 当前进度
 
-- 已完成：**55 / 109 个文件**（另 2 个有意删除）
-- 已完成行数：约 17,682 / 34,657（**51.0%**）
-- 新项目实际代码：56 个文件 / 20,300 行（含新增拆分与增强）
-- 测试：**845 个通过 + 10 network 单独跑**
-- 下一批：`factor_store.py` 1040（因子存储）/ `etf_universe.py` 442 / `portfolio_opt.py` 338 / `backtest_audit.py` 276 / `score_stock.py` 244
+- 已完成：**56 / 109 个文件**（另 2 个有意删除）
+- 已完成行数：约 18,020 / 34,657（**52.0%**）
+- 新项目实际代码：57 个文件 / 20,700 行（含新增拆分与增强）
+- 测试：**887 个通过 + 10 network 单独跑**
+- 下一批：`factor_store.py` 1040（因子存储）/ `etf_universe.py` 442 / `backtest_audit.py` 276 / `score_stock.py` 244

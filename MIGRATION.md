@@ -82,7 +82,7 @@
 | `[ ]` | `factor_store.py` | 1040 | `factors/store.py` | 因子存储 |
 | `[ ]` | `factor_dashboard.py` | 2173 | `factors/dashboard.py` | 看板（拆分） |
 | `[ ]` | `full_market.py` | 598 | `factors/full_market.py` | 全市场扫描 |
-| `[ ]` | `group_engine.py` | 813 | `factors/groups.py` | 分组回测 |
+| `[x]` | `group_engine.py` | 813 | `factors/groups.py` | 分组回测（含涨跌停掩码） |
 | `[ ]` | `portfolio_opt.py` | 338 | `factors/portfolio.py` | 组合优化 |
 | `[ ]` | `position_sizing.py` | 389 | `engine/sizing.py` | 仓位（已迁移） |
 | `[ ]` | `backtest_audit.py` | 276 | `factors/audit.py` | 回测审计 |
@@ -171,7 +171,7 @@
 
 ## 当前进度
 
-- 已完成：**33 / 109 个文件**
-- 已完成行数：约 14,700 / 36,158（40.7%）
-- 测试：572 个通过（+7 network 单独跑）
-- 下一批：分组回测（813）+ 归因（451）+ 策略库（403）
+- 已完成：**34 / 109 个文件**
+- 已完成行数：约 15,500 / 36,158（42.9%）
+- 测试：615 个通过（+7 network 单独跑）
+- 下一批：归因（451）+ 策略库（403）+ 策略类（SMA/DMA/BOLL 等）

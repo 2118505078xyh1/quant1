@@ -95,28 +95,28 @@
 | 状态 | 旧文件 | 行数 | 新文件 | 说明 |
 |---|---|---|---|---|
 | `[x]` | 多个 | — | `metrics/evaluator.py` | 核心指标（已重写） |
-| `[ ]` | `attribution.py` | 451 | `metrics/attribution.py` | 归因 |
+| `[x]` | `attribution.py` | 451 | `metrics/attribution.py` | 年度归因 + 滚动窗口，逐位一致 |
 | `[x]` | `performance_multi.py` | 462 | `metrics/performance.py` | 全套绩效（逐字段一致） |
 | `[x]` | `performance.py` | 94 | `metrics/performance.py` | 合并（旧是转调壳） |
-| `[x]` | `safe_math.py` | 70 | `metrics/performance.py` | safe_ratio |
-| `[ ]` | `score_strategy.py` | 136 | `metrics/scoring.py` | 策略评分 |
-| `[ ]` | `strategy_library.py` | 403 | `metrics/library.py` | 策略库 |
-| `[ ]` | `html_report.py` | 88 | `metrics/report.py` | HTML 报告 |
-| `[ ]` | `plotting.py` | 82 | `metrics/plotting.py` | 绘图 |
-| `[ ]` | `logs.py` | 82 | `metrics/logs.py` | 日志 |
+| `[x]` | `safe_math.py` | 70 | `metrics/safe_math.py` | safe_ratio（相对量级保护） |
+| `[x]` | `score_strategy.py` | 136 | `metrics/scoring.py` | 策略评分（修 3 个 bug） |
+| `[x]` | `strategy_library.py` | 403 | `metrics/strategy_library.py` | 策略库（门槛+尝试计数） |
+| `[x]` | `html_report.py` | 88 | `metrics/html_report.py` | HTML 报告（加 DOCTYPE） |
+| `[x]` | `plotting.py` | 82 | `metrics/plotting.py` | 绘图（figure 必关） |
+| `[x]` | `logs.py` | 82 | `metrics/logs.py` | 交易流水文本（NaN 安全） |
 | `[x]` | `to_string.py` | 110 | `metrics/performance.py` | metrics_as_string |
 
 ## 第七批：策略（`quant1/strategy/`）
 
 | 状态 | 旧文件 | 行数 | 新文件 | 说明 |
 |---|---|---|---|---|
-| `[ ]` | `SMA_class.py` | 99 | `strategy/classic.py` | SMA |
-| `[ ]` | `DMA_class.py` | 92 | `strategy/classic.py` | DMA |
-| `[ ]` | `BOLL_class.py` | 101 | `strategy/classic.py` | 布林带 |
-| `[ ]` | `DONCHIAN_class.py` | 97 | `strategy/classic.py` | 唐奇安 |
-| `[ ]` | `MACD_class.py` | 121 | `strategy/classic.py` | MACD |
+| `[x]` | `SMA_class.py` | 99 | `strategy/classic.py` | SMA（逐位一致） |
+| `[x]` | `DMA_class.py` | 92 | `strategy/classic.py` | DMA（逐位一致） |
+| `[x]` | `BOLL_class.py` | 101 | `strategy/classic.py` | 布林带（轨道再错一根） |
+| `[x]` | `DONCHIAN_class.py` | 97 | `strategy/classic.py` | 唐奇安（逐位一致） |
+| `[x]` | `MACD_class.py` | 121 | `strategy/classic.py` | MACD（EMA 再错一根） |
 | `[ ]` | `runner.py` | 405 | `strategy/runner.py` | 执行器 |
-| `[ ]` | `signals.py` | 75 | `strategy/signals.py` | 信号 |
+| `[x]` | `signals.py` | 75 | `strategy/classic.py` | prepare_price_frame + breakout_signals |
 | `[ ]` | `batch_common.py` | 150 | `strategy/batch.py` | 批量 |
 | `[ ]` | `eg_alone.py` | 239 | `strategy/examples.py` | 示例 |
 | `[ ]` | `grid_search.py` | 290 | `strategy/grid.py` | 网格搜索 |
@@ -171,7 +171,8 @@
 
 ## 当前进度
 
-- 已完成：**34 / 109 个文件**
-- 已完成行数：约 15,500 / 36,158（42.9%）
-- 测试：615 个通过（+7 network 单独跑）
-- 下一批：归因（451）+ 策略库（403）+ 策略类（SMA/DMA/BOLL 等）
+- 已完成：**46 / 109 个文件**（按 MIGRATION.md 表格口径 45 项 / 15,088 行）
+- 已完成行数：约 15,088 / 34,657（**43.5%**）
+- 新项目实际代码：50 个文件 / 16,579 行（含新增拆分与增强）
+- 测试：**741 个通过**（+7 network 单独跑）
+- 下一批：策略执行器（runner 405 / batch 150 / grid 290 / multi 677）

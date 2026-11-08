@@ -315,7 +315,12 @@ def load_frame(
         placeholders = ", ".join("?" for _ in codes)
         sql += f" AND code IN ({placeholders})"
         params.extend(codes)
-    sql += " ORDER BY date, code"
+    # 自适应排序：行情表有 date+code，行业表只有 code，财报表有 report_date。
+    # 写死 ORDER BY date, code 会在没有 date 列的表上抛 BinderException。
+    present = set(table_columns(con, table))
+    order = [c for c in ("date", "report_date", "code") if c in present]
+    if order:
+        sql += " ORDER BY " + ", ".join(order)
     return con.execute(sql, params).fetch_df()
 
 

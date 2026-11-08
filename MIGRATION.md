@@ -35,8 +35,8 @@
 | `[x]` | `download_finance.py` | 270 | `data/finance.py` | 解析逻辑（调度待迁移） |
 | `[x]` | `get_code.py` | 460 | `data/codes.py` | 代码池 + 完整交易日判据 |
 | `[x]` | `delisted.py` | 307 | `data/codes.py` | DelistedInfo/DelistedPool |
-| `[ ]` | `fetch_industry.py` | 334 | `fetch/industry.py` | 行业分类抓取 |
-| `[ ]` | `industry_sectors.py` | 474 | `fetch/sectors.py` | 板块数据 |
+| `[x]` | `fetch_industry.py` | 334 | `data/industry.py` | 行业抓取 + 稳定编号 |
+| `[x]` | `industry_sectors.py` | 474 | `data/sectors.py` | 20 类归并规则 |
 | `[x]` | `update_etf.py` | 296 | `data/etf.py` | ETF 抓取 + 覆盖率 |
 | `[ ]` | `update_all.py` | 835 | `fetch/pipeline.py` | 全量更新调度 |
 | `[ ]` | `update_finance.py` | 795 | `fetch/finance_pipeline.py` | 财务更新调度 |
@@ -171,7 +171,7 @@
 
 ## 当前进度
 
-- 已完成：**15 / 109 个文件**
-- 已完成行数：约 6,400 / 36,158（17.7%）
-- 测试：146 个通过（+7 network 单独跑）
-- 下一批：行业分类 + 板块 + 更新调度（update_all 835 行）
+- 已完成：**17 / 109 个文件**
+- 已完成行数：约 7,200 / 36,158（19.9%）
+- 测试：187 个通过（+7 network 单独跑）
+- 下一批：数据维护（integrity 633 / freshness 383 / compact 488 / big_table 513）

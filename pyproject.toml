@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quant1"
+version = "0.1.0"
+description = "面向对象重写的量化研究框架（学习 qlib/vnpy/rqalpha 的架构）"
+requires-python = ">=3.10"
+dependencies = ["pandas>=2.0", "numpy>=1.24", "duckdb>=1.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "ruff", "black", "isort"]
+
+[tool.setuptools.packages.find]
+include = ["quant1*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 150
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501", "B008"]
+
+[tool.black]
+line-length = 150
+
+[tool.isort]
+profile = "black"
+line_length = 150

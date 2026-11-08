@@ -1,44 +1,94 @@
-"""quant1 —— 面向对象重写的量化研究框架。
+# quant1 —— 面向对象重写的量化研究框架
 
-**新建目录，不改动旧项目 ``quant_code/``。** 两者共用同一个 DuckDB。
+**新建目录，不改动旧项目 `quant_code/`。** 两者共用同一个 DuckDB
+（`<code_root>/quant/data/quant_data.duckdb`），新项目**不重新下载数据**。
+
+| 指标 | 数值 |
+|---|---|
+| 迁移进度 | **57 / 109 个文件**（另 2 个有意删除），约 18,462 / 34,657 行（**53.3%**） |
+| 代码规模 | 58 个文件 / 20,147 行（不含测试；测试 22 个文件 / 8,546 行） |
+| 测试 | **934 passed** + 10 network（`pytest -m network` 单独跑） |
+| 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
+
+进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
 
 ## 为什么重写
 
-旧项目 6 万行、77 个测试文件，问题是**职责边界不清**：
+旧项目 6 万行，问题是**职责边界不清**：
 
-| 文件 | 行数 | 问题 |
+| 旧文件 | 行数 | 问题 |
 |---|---|---|
-| `factors/factor_dashboard.py` | 2083 | 因子计算 + 选股 + 回测 + 报告全在一起 |
+| `factors/factor_dashboard.py` | 2173 | 因子计算 + 选股 + 回测 + 报告全在一起 |
 | `scripts/factor_zoo.py` | 1597 | 因子定义与算子实现混在一起 |
 | `factors/factor_calc.py` | 1240 | 一个因子一个函数，加因子成本高 |
 | `metrics/` | 11 个文件 | 指标函数散落，口径不统一 |
 
-新框架按**四个开源项目**的架构重写（学结构，不抄代码）：
+架构参考四个开源项目（**学结构，不抄代码**）：
 
-* **qlib**（微软，50.1k★）: `Expression` + 运算符重载 → 因子声明式化
-* **vnpy.alpha**（46.3k★）: `DataProxy` + `add_feature/set_label` → 关注点分离
-* **rqalpha**（6.9k★）: `BaseSlippage` ABC + 撮合七步 + `volume_limit` → 交易规则建模
-* **akquant**（2.6k★）: Rust 引擎分层（本项目暂不需要，但目录组织可参考）
+* **qlib**（微软）: `Expression` + 运算符重载 → 因子声明式化
+* **vnpy.alpha**: `DataProxy` + `add_feature/set_label` → 关注点分离
+* **rqalpha**: `BaseSlippage` ABC + 撮合七步 + `volume_limit` → 交易规则建模
+* **akquant**: 引擎分层（本项目暂不需要 Rust，但目录组织可参考）
+
+**迁移是重写不是复制**：每个文件都要问「旧实现有什么坑，新实现怎么避免」。
+涉及计算的模块必须有**对照测试**——用同一份数据跑新旧两版，确认数字一致
+才算完成。删除旧项目的前提是全部 `[x]` + 对照通过 + 旧测试等价覆盖。
 
 ## 目录结构
 
 ```
 quant1/
 ├── core/
-│   ├── types.py        核心数据类型（CostProfile/ExchangeRule/Trade/RejectReason）
-│   ├── expression.py   声明式因子引擎（33 个算子，可任意组合）
-│   └── data_view.py    带**强制时点截断**的数据视图
+│   ├── types.py          CostProfile / ExchangeRule / Trade / RejectReason
+│   ├── expression.py     声明式因子引擎（33 个算子，to_string 可读）
+│   └── data_view.py      带**强制时点截断**的数据视图
+├── config.py             费率档 / 初始资金 / 印花税 / 最低佣金
 ├── data/
-│   ├── database.py     DuckDB 连接（只读复用）
-│   └── price_fix.py    ETF 份额折算修复（内建旧项目的教训）
+│   ├── schema.py         唯一 DDL 权威 + 增量加列
+│   ├── database.py       DuckDB 连接（只读复用 + 写连接单例）
+│   ├── http.py           重试 + FetchError（保留 __cause__）
+│   ├── codes.py          代码池 / 退市股 / latest_complete_date
+│   ├── fetch/sina_stock.py  个股日线（V8 解码 + atexit 释放）
+│   ├── finance.py        财务三表 + 关键指标 + 同花顺
+│   ├── sectors.py        20 类行业规则 / industry.py 行业抓取
+│   ├── etf.py            ETF 抓取 + 覆盖率
+│   ├── big_table.py      宽表 + TTM + PIT 对齐
+│   ├── integrity.py      7 项完整性守卫
+│   ├── freshness.py      新鲜度快照（用 latest_complete_date）
+│   ├── compact.py        裁剪 + VACUUM
+│   └── price_fix.py      ETF 份额折算修复（159915 教训）
 ├── factors/
-│   └── library.py      33 个因子，**每个一行表达式**
+│   ├── ops.py            19 个算子（逐位一致，无 numba）
+│   ├── alphas.py         101 个公式 alpha（公式体数据表）
+│   ├── registry.py       159 因子注册表（f1~f159）
+│   ├── library.py        33 个基础因子（表达式化）
+│   ├── indicators.py     31 列技术指标
+│   ├── ic.py             IC/IR（全市场逐位一致，比旧快 32%）
+│   ├── multiple_testing.py  Bonferroni / Holm / BHY
+│   ├── ic_confidence.py  移动块自助法置信区间
+│   ├── cross_section.py  截面正交化 + 行业/市值中性化
+│   ├── groups.py         分组回测（涨跌停掩码分方向）
+│   ├── portfolio.py      Ledoit-Wolf / 最小方差 / 风险平价
+│   └── universe.py       ETF 池（as_of 严格）
 ├── engine/
-│   ├── exchange.py     撮合（涨跌停/停牌/成交量上限/滑点/整手/拒绝原因）
-│   ├── sizing.py       仓位控制（可插拔：TopN/VolTarget/FixedGross）
-│   └── walk_forward.py 回测主循环
+│   ├── exchange.py       撮合（涨跌停/停牌/成交量上限/滑点/整手/拒绝原因）
+│   ├── sizing.py         仓位（lot_sizes_equal / lot_sizes_for_budget）
+│   └── walk_forward.py   组合调仓主循环
+├── backtest/
+│   ├── timing.py         单标的择时引擎（lag 显式声明）
+│   └── price_basis.py    价格口径（唯一入口，缺列直接抛错）
+├── strategy/
+│   ├── classic.py        SMA/DMA/BOLL/DONCHIAN/MACD（事件语义）
+│   ├── runner.py         注册表 + 回测流水线 + 参数网格
+│   ├── multi.py          批量扫描（横向/纵向，按需并行）
+│   └── examples.py       CLI 单次回测
 └── metrics/
-    └── evaluator.py    绩效评估（类封装，口径写死）
+    ├── performance.py    全套绩效（口径写死）
+    ├── attribution.py    年度归因 + 滚动窗口
+    ├── strategy_library.py  策略库（硬门槛 + 尝试计数）
+    ├── scoring.py        策略打分
+    ├── safe_math.py      safe_ratio（相对量级保护）
+    └── logs.py / plotting.py / html_report.py  报告三件套
 ```
 
 ## 与旧项目的关键差别
@@ -56,47 +106,43 @@ def calculate_boll_down_factor(df, M=20):
 "boll_down20": Mean(CLOSE, 20) - 2.0 * Std(CLOSE, 20),
 ```
 
-依赖列、回看窗口**自动推导**：
+依赖列、回看窗口**自动推导**：`expr.dependencies` / `expr.lookback`。
 
-```python
-expr = FACTORS["pv_corr20"]
-expr.dependencies   # ('hfq_close', 'volume')
-expr.lookback       # 20
-```
+101 个公式 alpha 更进一步：**公式体存成字符串数据表**，由统一执行器
+compile + exec。消除了 101 份函数壳，且公式逐字符保留 → 结果必然一致。
 
 ### 2. 时点截断：从「靠人记住」到「类型约束」
 
-旧项目被未来函数咬过 **三次**（都记在 `docs/history*.md`）：
+旧项目被未来函数咬过**三次**（都记在 `docs/history*.md`）：
 
-1. `size_proxy` 取数据末尾 60 日 → 用 2026 成交额排名决定 2022 持仓，夏普虚高 0.24
-2. 「历史≥750日」用全样本天数 → 只有 1 天数据的 ETF 被当成「有 3 年历史」
-3. `corr_matrix(start="")` → NaT 比较全 False，聚类静默失效
+1. `size_proxy` 取数据末尾 60 日 → 用 2026 成交额排名决定 2022 持仓，
+   **夏普虚高 0.24**（29.62%/1.223 vs 真实的 15.91%/0.979）
+2. 「历史≥750日」用全样本天数 → 只有 1 天数据的 ETF（513310）被当成
+   「有 3 年历史」
+3. `corr_matrix(start="")` → `pd.Timestamp("")` 是 NaT，比较全 False，
+   **聚类静默失效**（只有 `n_clusters == 0` 能提示出来）
 
 本项目把截断做成**构造时校验**：
 
 ```python
 DataView(df, as_of="2023-06-01")   # 若 df 有 6 月后数据 -> 直接报错
-view.as_of("2022-12-22")           # 返回新对象，原视图不受影响
+build_universe_asof(frame, as_of)  # as_of 必填，无默认值
 ```
 
 ### 3. 撮合：从「买不起就跳过」到「必须给原因」
 
 旧引擎的 `calc_buy_sizes` 给每只标的**等额**现金，买不起一手的跳过且
-**不把钱分给别人**。实测 5 万本金分 5 组、组内 15 只时：
-
-```
-每只 667 元，A 股中位价 13.30 元（1 手 1330 元）
--> 整组买不进 -> 净值恒为 1、换手 0.0x
-```
+**不把钱分给别人**。实测 5 万本金分 5 组、组内 15 只：每只 667 元，
+A 股中位价 13.30 元（1 手 1330 元）→ **整组买不进 → 净值恒为 1、换手 0.0x**。
 
 **看起来像「策略没信号」，实际是「钱不够买」。**
 
 本项目：
 
-* `RejectReason` 枚举记录每一种未成交原因；
-* `HoldResult.n_affordable` 记录「预算够买一手的标的数」；
-* `BacktestResult.small_capital_warning()` 主动告警；
-* 两阶段买入（分配 + 余钱回填），实测现金利用率 79.8% → **98.4%**。
+* `RejectReason` 枚举记录每一种未成交原因
+* `HoldResult.n_affordable` 记录「预算够买一手的标的数」
+* `BacktestResult.small_capital_warning()` 主动告警
+* 两阶段买入（分配 + 余钱回填），现金利用率 79.8% → **98.4%**
 
 ### 4. 成交量上限：旧项目完全没有
 
@@ -112,10 +158,45 @@ view.as_of("2022-12-22")           # 返回新对象，原视图不受影响
 
 ### 5. 绩效口径：写死，不给选项
 
-* 夏普**一律**扣无风险利率（旧项目有 rf=0 与 rf=2% 两个版本，同一策略出现过 0.931 / 0.838 两个夏普）；
-* CAGR **必须**按实际天数年化（旧项目把序列每个点当一天，5 个点的净值序列算出夏普 3.98）。
+* 夏普**一律**扣无风险利率（旧项目有 rf=0 与 rf=2% 两个版本，同一策略
+  出现过 0.931 / 0.838 两个夏普）
+* CAGR **必须**按实际天数年化（旧项目把序列每个点当一天，5 个点的净值
+  序列算出夏普 3.98）
+* `safe_ratio` 按**相对量级**判退化，返回 `nan` 而不是把噪声除法结果当指标
+
+### 6. 信号是「穿越事件」，不是「持仓状态」
+
+策略层输出 `buy`/`sell` 布尔事件列，由 `events_to_position` 累积成
+`signal`（0/1）。写成 `buy = (state == 1)` 会让整段上涨行情**每根 bar 都报
+一次买入**（旧项目某策略 1420 个 buy 里只有 122 个是真交叉）。
+
+累积规则是 `clamp(state + buy − sell, 0, 1)`，**不是** `cumsum 相减`——
+后者在首根就有孤立卖点时从 −1 起步，55 次买入都推不回正数，实测
+**整段零成交**。
 
 ## 快速开始
+
+### 单标的策略回测
+
+```python
+from quant1.strategy import run_backtest, save_outputs
+
+result = run_backtest(
+    code="601898",
+    strategy_name="双均线策略",
+    params={"short_period": 2, "long_period": 23},
+    start_date="2020-01-01",
+    end_date="2024-12-31",
+    bench=None,               # None/"none" = 股票自身买入持有
+)
+print(result.metrics["strategy_cagr"], result.metrics["strategy_sharpe"])
+print(result.yearly)          # 年度归因（prod(1+r)-1 严格等于总收益）
+save_outputs(result, "outputs/")
+```
+
+CLI：`python -m quant1.strategy.examples --code 601898 --short 2 --long 23`
+
+### 组合回测
 
 ```python
 from quant1 import DataView, ExchangeRule, CostProfile
@@ -125,7 +206,6 @@ from quant1.factors import library as lib
 from quant1.metrics import Evaluator
 
 view = apply_to_view(DataView.from_db("2021-01-01", "2026-11-06", table="etf_data"))
-
 comp = lib.composite(["mom20", "vol20", "mom60"])
 
 def score(view, date):
@@ -143,19 +223,132 @@ print(result.rejection_report())
 print(result.small_capital_warning())
 ```
 
-## 已知未完成
+### ETF 池（时点严格）
 
-本框架覆盖了**研究链路**（数据 → 因子 → 撮合 → 评估），但旧项目还有这些
-没有迁移：
+```python
+from quant1.factors.universe import build_universe_asof, corr_matrix, cluster_by_corr, pick_representatives
 
-* 数据抓取（`data/update_*.py`，akshare 接口）—— 继续用旧项目，共用数据库
-* Web 界面（`web/`）
-* 因子 IC/IR 批量计算（`factors/factor_ic.py`）
-* 多重检验（Bonferroni/BHY）
-* 分组回测（5 分组 / 10 分组）
+univ = build_universe_asof(frame, as_of="2022-12-22", min_days=250)
+cm   = corr_matrix(frame, list(univ["code"]), "2020-01-01", "2022-12-22")
+reps = pick_representatives(univ, cluster_by_corr(cm))
+```
 
-**建议**：先用本项目验证「因子 → 回测」这条主链路，确认数字与旧项目一致
-（对照测试见 `tests/test_parity.py`，待补），再逐步迁移其余部分。
-"""
+### 组合权重
 
-__version__ = "0.1.0"
+```python
+from quant1.factors.portfolio import compute_weights
+
+w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
+# 也支持 "equal" / "inv_vol" / "min_var"
+```
+
+## 验证：数字一致性
+
+**计算模块的验收标准是「与旧项目逐位一致」**，而不仅仅是通过测试。
+
+| 模块 | 对照结果 |
+|---|---|
+| 新浪个股日线 | 600519 全部字段一致（hfq_close 12995.9 / turnover 0.0021083582537718185） |
+| 财务三表 | 资产负债表 (104,146) / 利润表 (104,82) / 现金流量表 (100,70) 逐值差异 **0** |
+| 同花顺指标 | (104,25) 逐值差异 0 |
+| 31 列技术指标 | 逐值差异 **0**，NaN 位置一致（3 组 seed） |
+| IC 全市场 | 1,557,953 行 / 2260 只 / 727 天 / 687 点 **最大差异 0**；0.54s vs 旧 0.79s（**快 32%**） |
+| 101 个 formula alpha | **101/101 逐位一致**（2 组 seed） |
+| 19 个算子 | maxdiff ≤ 4.44e-16 |
+| 159 因子注册表 | 编号/名称/分类全一致 |
+| 绩效指标 | key 完全一致，数值零差异（3 组 seed） |
+| 多重检验 | 60 随机 p 值阈值与拒绝集完全相同 |
+| 5 个经典策略 | **5/5 逐位一致**（500 bar × 3 seed） |
+| 端到端策略回测 | **7/7 一致**，最大净值差 **3.72e-07** |
+| 归因 / 策略库 | 逐位一致（max_dd 差 5.55e-17 来自求和结合律） |
+| 截面正交化 | maxdiff **0.000e+00** |
+| 截面中性化 | 行业/市值/两者/秩空间 4 组 maxdiff **0.000e+00** |
+| 组合权重 | 5 seed × 4 方法全 `array_equal` |
+| ETF 池 | 真实库 21/21；corr 40×40 maxdiff **0**；聚类 8 簇一致 |
+
+## 迁移中发现并修复的 bug
+
+旧项目也存在其中大部分。按严重度排列：
+
+| # | 问题 | 后果 |
+|---|---|---|
+| 1 | `run_timing` 默认 `lag=1` 对经典策略是错的（应为 `lag=0`） | 每笔成交晚一天，年化 2.68% → 4.23% |
+| 2 | 事件→状态用 `cumsum 相减` | 首根有孤立卖点时**整段零成交** |
+| 3 | `size_order` 硬编码 `×0.98` 与 `cash_usage=0.98` 乘两次 | 实际只用 96% 现金 |
+| 4 | `CostProfile.min_commission` 漏传（默认 0=免五） | 小资金回测偏乐观 1.96pp |
+| 5 | `etf_data.hfq_close` 覆盖率 **0.0000**，旧 `corr_matrix` 只判「列存在」 | 相关性全 NaN → 聚类静默退化成空表 |
+| 6 | MACD 策略输出的 `signal` 列与引擎信号列同名 | merge 后 `KeyError: 'signal'` |
+| 7 | BOLL/MACD 指标没再 `shift(1)` | 当根价格参与自己的均值/标准差，判据自我强化 |
+| 8 | `rank_average` 加 NaN 掩码 | 改变了秩的计算基数，60 组里 12 组不一致 |
+| 9 | `ts_argmax` 是距今天数不是 1-based | 差整整一个窗口长度 |
+| 10 | `decay_linear` 提前归一化权重 | 3.3e-16 → 0.04，影响 8 个 alpha |
+| 11 | `signed_power` 溢出 inf | Alpha#84 指数 ±6800 → 308 个 inf → rank 分位 1.0188 > 1 |
+| 12 | `_UnaryOp` 没有 `to_string` | 因子 describe 显示 `<_UnaryOp>` |
+| 13 | `ALIASES` 按编号映射 | 因子库换掉后 `ROE` → `boll_down20` |
+| 14 | `nav_normalized` 除以首日净值 | 应除以初始资金，否则抹掉首日真实信息 |
+| 15 | `spread()` 用 `returns[max(returns)]` | 取键最大不是值最大，符号相反 |
+| 16 | V8 主线程实例析构挂死 | 退出码 124；`atexit.register` 是必须的 |
+| 17 | 新浪日期带 UTC 时区 | `Invalid comparison` |
+| 18 | 股本 join+ffill 整列 NaN | 首日早于/晚于 K 线首日都补不全 |
+| 19 | 「全空即分类标签」丢指标 | 600519 商誉 104 期全空 → 指标数 81→80 且不报错 |
+| 20 | `price_limits` 把除权当脏数据 | 111 处里 107 处是正常送股 |
+| 21 | `price_limits` 跨断层算单日涨跌 | 002898 停牌 2000+ 天 → −95.78% |
+| 22 | `HAVING` 带位置参数 DuckDB 静默返回空集 | 增量判定永久失效 |
+| 23 | `cash_usage` 被静默抵消 | 0.5 仓位实测买 98% |
+
+## 为什么不迁移两个文件
+
+MIGRATION.md 里标 `[-]`：
+
+* **`factors/formula_kernels.py`**（216 行 numba 内核）：`ops.py` 已用纯 numpy
+  实现全部 19 个算子并验证逐位一致，且**去掉 numba 后更快**（IC 计算
+  0.54s vs 0.79s）。旧项目的 numba 分支还硬编码不复权价，导致
+  「本机跑」与「CI 跑」结论不同 —— 实测 601898/DMA 凭空产生
+  **−113.95pp** 的假负超额。
+* **`factors/native_backend.py`**（113 行 Rust 探针）：它自己的 docstring
+  写着「不进入生产因子链路，目前只用于验证能编译/能 import/缺扩展能降级」。
+  重建这个探针没有收益，还会引入「本机无编译器、只静态同步公式、
+  从未编译验证」的腐烂路径（旧项目第九十九轮已整体删除过）。
+
+## 已知局限
+
+* **`etf_data.hfq_close` 全空**（1691 只，覆盖率 0.0000）。`corr_matrix`
+  已加回退 + 告警，但**根因未修**——需要接 `fund_etf_fund_info_em` 拉全量
+  复权价（1691 只 × 100s 太慢，待做）。
+* **ETF 真实市值无数据源**（`outstanding_market` 覆盖率 0）。规模门槛用
+  60 日成交额中位数作代理。
+* **`min_var` 的 `max_weight` 不是硬约束**：`n·cap < 1` 时上限与「和=1」
+  矛盾；即使可行，投影最后的归一化仍会推出 0.1058（超上限 5.8%）。
+  严格解需带约束 QP，旧项目也没做，**这里不改**（改会让所有历史权重变化）。
+* **分组回测 group_2 从第 180 天偏离约 0.2%**：首日完全一致，组 1/组 3
+  全程一致。若要消除需在引擎层复刻旧 `calc_buy_sizes` 的全部边界行为，
+  已记录在模块 docstring 中，未继续追。
+* **回测复权价默认 `True`**：引擎不建模股息，用不复权价会系统性低估
+  40+ pp（601898 +91.33% vs +152.8%）。
+
+## 环境
+
+```bash
+export PYTHONIOENCODING=utf-8      # Windows 控制台必须
+python -m pytest                    # 934 passed（默认跳过 network）
+python -m pytest -m network         # 跑需要真实网络的测试
+python -m ruff check . && python -m black --check .
+```
+
+* Python 3.13，DuckDB，pandas 3.x
+* 真实库：`stocks_data` 7,578,998 行 / 2392 只 / 8417 天（1990-12-19 ~ 2026-11-03）；
+  `etf_data` 1,525,993 行 / 1691 只
+* **Windows 下 `$tmp` 在 bash heredoc 里会展开成空** → 脚本用 `write` 工具落盘再跑
+
+## 继续迁移
+
+下一批（见 `MIGRATION.md`）：
+
+1. `factor_store.py`（1040）—— 因子存储
+2. `factor_dashboard.py`（2173）—— 需拆分
+3. `backtest_audit.py`（276）/ `score_stock.py`（244）
+4. 数据维护剩余（`update_all.py` 835 / `update_finance.py` 795）
+5. 脚本层（`zoo.py` 1597 / `etf.py` 1430 / `vs_benchmark.py` 576 …）
+6. Web（`server.py` 445 / `jobs.py` 198 / `tasks.py` 305）
+
+**删除旧项目的前提**：全部 `[x]` + 对照测试通过 + 旧项目所有测试的等价覆盖。

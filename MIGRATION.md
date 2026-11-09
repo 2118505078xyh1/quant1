@@ -88,7 +88,7 @@
 | `[ ]` | `backtest_audit.py` | 276 | `factors/audit.py` | 回测审计 |
 | `[x]` | `etf_universe.py` | 442 | `factors/universe.py` | ETF 池（修 hfq 全空静默失效） |
 | `[-]` | `native_backend.py` | 113 | — | **有意删除**：Rust 探针，未进生产链路 |
-| `[ ]` | `score_stock.py` | 244 | `factors/scoring.py` | 打分 |
+| `[x]` | `score_stock.py` | 244 | `factors/stock_score.py` | 基本面打分（逐位一致，修取数与校验边界） |
 
 ## 第六批：绩效与指标（`quant1/metrics/`）
 
@@ -171,8 +171,9 @@
 
 ## 当前进度
 
-- 已完成：**57 / 109 个文件**（另 2 个有意删除）
-- 已完成行数：约 18,462 / 34,657（**53.3%**）
-- 新项目实际代码：58 个文件 / 20,147 行（含新增拆分与增强）
-- 测试：**934 个通过 + 10 network 单独跑**（22 个测试文件 / 8,546 行）
-- 下一批：`factor_store.py` 1040（因子存储）/ `factor_dashboard.py` 2173（拆分）/ `backtest_audit.py` 276 / `score_stock.py` 244
+- 已完成：**58 / 109 个文件**（另 2 个有意删除）
+- 已完成行数：约 18,706 / 34,657（**54.0%**）
+- 新项目实际代码：59 个文件 / 约 20,500 行（含新增拆分与增强）
+- 测试：**994 个通过 + 10 network 单独跑**（23 个测试文件 / 约 9,100 行）
+- 本批新增：`factors/stock_score.py`（244 行旧文件重写，30 组 DataFrame × 18 列逐位一致 / maxdiff 0.000e+00，对照脚本合计 872 项检查全过）
+- 下一批：`factor_store.py` 1040（因子存储）/ `factor_dashboard.py` 2173（拆分）/ `backtest_audit.py` 276 / `full_market.py` 598

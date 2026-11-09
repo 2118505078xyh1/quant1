@@ -5,9 +5,9 @@
 
 | 指标 | 数值 |
 |---|---|
-| 迁移进度 | **57 / 109 个文件**（另 2 个有意删除），约 18,462 / 34,657 行（**53.3%**） |
-| 代码规模 | 58 个文件 / 20,147 行（不含测试；测试 22 个文件 / 8,546 行） |
-| 测试 | **934 passed** + 10 network（`pytest -m network` 单独跑） |
+| 迁移进度 | **58 / 109 个文件**（另 2 个有意删除），约 18,706 / 34,657 行（**54.0%**） |
+| 代码规模 | 59 个文件 / 约 20,500 行（不含测试；测试 23 个文件 / 约 9,100 行） |
+| 测试 | **994 passed** + 10 network（`pytest -m network` 单独跑） |
 | 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
 
 进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
@@ -264,6 +264,7 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 截面正交化 | maxdiff **0.000e+00** |
 | 截面中性化 | 行业/市值/两者/秩空间 4 组 maxdiff **0.000e+00** |
 | 组合权重 | 5 seed × 4 方法全 `array_equal` |
+| 基本面打分 | 30 组 DataFrame × 18 列逐位一致，maxdiff **0.000e+00**；真实库 7 个交易日；70 组共识票相同（对照脚本合计 872 项检查） |
 | ETF 池 | 真实库 21/21；corr 40×40 maxdiff **0**；聚类 8 簇一致 |
 
 ## 迁移中发现并修复的 bug
@@ -330,7 +331,7 @@ MIGRATION.md 里标 `[-]`：
 
 ```bash
 export PYTHONIOENCODING=utf-8      # Windows 控制台必须
-python -m pytest                    # 934 passed（默认跳过 network）
+python -m pytest                    # 994 passed（默认跳过 network）
 python -m pytest -m network         # 跑需要真实网络的测试
 python -m ruff check . && python -m black --check .
 ```
@@ -346,7 +347,7 @@ python -m ruff check . && python -m black --check .
 
 1. `factor_store.py`（1040）—— 因子存储
 2. `factor_dashboard.py`（2173）—— 需拆分
-3. `backtest_audit.py`（276）/ `score_stock.py`（244）
+3. `backtest_audit.py`（276）/ `full_market.py`（598）
 4. 数据维护剩余（`update_all.py` 835 / `update_finance.py` 795）
 5. 脚本层（`zoo.py` 1597 / `etf.py` 1430 / `vs_benchmark.py` 576 …）
 6. Web（`server.py` 445 / `jobs.py` 198 / `tasks.py` 305）

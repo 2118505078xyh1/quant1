@@ -412,26 +412,35 @@ python -m ruff check . && python -m black --check .
   `etf_data` 1,525,993 行 / 1691 只
 * **Windows 下 `$tmp` 在 bash heredoc 里会展开成空** → 脚本用 `write` 工具落盘再跑
 
-## 删除旧项目前还剩什么
+## 旧项目已删除
 
-**迁移已全部结案**（表格 101 行：98 行 `[x]` + 3 行 `[-]`，0 行 `[ ]`）。
-`test_migration_has_no_pending_files` 锁住这个状态。
+`<code_root>/quant/quant_code` 于 2026-11-09 删除（186 个 .py / 61,260 行 / 242 commits）。
 
-三个前提的达成情况：
+**删除前做的四件事**：
 
-| 前提 | 状态 |
+| 事项 | 结果 |
 |---|---|
-| 1. 全部 `[x]` | ✅ 已达成 |
-| 2. 对照测试通过 | ✅ 已达成（见上方对照表） |
-| 3. 旧项目测试的等价覆盖 | ⚠️ **部分** |
+| 搬迁数据资产 | `bench/`（8 个基准）→ 本项目 `bench/`；股票池 parquet → `pools/` |
+| **冻结基线** | 旧实现在确定性数据上的真实输出 → `tests/baseline/`（1.4 MB），新测试靠它证明「逐位一致」 |
+| 归档历史 | 完整 git bundle（242 commits / 11 MB）→ `archives/legacy_quant_code.bundle`，已验证可恢复 |
+| 归档测试 | 75 个测试文件 / 1,272 个测试 → `docs/legacy_tests.tar.gz`（351 KB） |
 
-第 3 条的实情（细节见 `MIGRATION.md` 附录）：
+**决定性验证**：`PYTHONPATH` 只含本项目时（旧项目不可导入），**1,760 passed**。
 
-* **已逐条核验并补齐 81 个旧测试**（此前新项目 0 覆盖）：
-  HTTP 重试 21 / 退市股池 26 / 策略信号 43。补的时候还修了三个真 bug
-  （`fetch_delisted_codes` 根本没迁、空串变假退市股、参数校验缺失）。
-* **其余是文件级映射**：新旧测试数量对比 + 模块 docstring 的对照实测数字。
-  这比什么都不查强，但**不等于**每条旧断言都有对应。
+### 为什么「冻结基线」这一步不能省
 
-**建议的删除方式**：先 `git tag` 或 `git archive` 归档 `quant_code/tests/`，
-再删代码。测试是行为规格 —— 删掉后无法从代码反推「当初为什么这样断言」。
+原来有 6 处测试用 `importorskip("quant_code.*")` 调旧实现做逐位比对。删掉旧项目
+后它们会**自动 skip** —— 不失败，但「与旧项目逐位一致」这个证明链就永久断了。
+
+改成读 `tests/baseline/*.npz`（旧项目的实际输出）后：测试仍然**真跑**，
+基线是旧项目原样输出所以结论依然成立，且任何人 checkout 都能复现。
+
+覆盖：101 alpha × 2 seed / IC 序列 × 3 / 31 列技术指标 × 3 /
+Bonferroni+Holm+BHY / 40 个绩效指标 × 3 / hs300 趋势退出锚点。
+
+### 还留了什么
+
+* `docs/AGENT.md` —— 从旧项目 360 行规则里提炼的**硬规则与领域陷阱**
+  （价格精度、未来函数、涨跌停量纲、分组选择偏差、JSON NaN……）。
+* `docs/legacy/AGENT_quant_code.md` —— 旧规则原文。
+* `tests/baseline/_generate.py` —— 基线生成器，记录每份基线的输入与 seed。

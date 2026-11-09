@@ -551,25 +551,3 @@ class TestMetricsAsString:
 # ===========================================================================
 # 与旧项目一致性
 # ===========================================================================
-
-
-class TestPerformanceAgainstLegacy:
-    @pytest.mark.parametrize("seed", [0, 7, 42])
-    def test_metrics_identical(self, seed):
-        """**迁移验收**：绩效指标必须与旧项目逐字段一致。"""
-        legacy = pytest.importorskip("quant_code.metrics.performance_multi")
-
-        dates, hold, strat, bench, pnls = _inputs(seed=seed)
-        old = legacy.calculate_performance_metrics_multi(dates, hold, strat, bench, pnls, 100000.0, "t")
-        new = P.calculate_metrics(dates, hold, strat, bench, pnls, 100000.0, "t")
-
-        assert set(old) == set(new), f"key 不一致：{set(old) ^ set(new)}"
-        for key in old:
-            a, b = old[key], new[key]
-            if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-                av, bv = float(a), float(b)
-                if math.isnan(av) and math.isnan(bv):
-                    continue
-                assert av == pytest.approx(bv, rel=1e-12, abs=1e-15), f"{key}: {av} vs {bv}"
-            else:
-                assert a == b, key

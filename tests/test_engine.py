@@ -794,9 +794,10 @@ def test_trend_exit_matches_old_project_bitwise() -> None:
 
     from quant1.engine.sizing import trend_exit_position
 
-    bench = Path("<code_root>/quant/quant_code/bench")
+    # bench 文件已搬进本项目（原在旧项目 ``quant_code/bench/``）。
+    bench = Path(__file__).resolve().parents[1] / "bench"
     if not bench.is_dir():
-        pytest.skip("旧项目 bench 目录不存在")
+        pytest.skip("缺少 bench 目录")
     frame = pd.read_parquet(bench / "hs300.parquet")
     prices = pd.Series(frame["收盘"].astype(float).to_numpy(), index=pd.to_datetime(frame["日期"]))
     pos = trend_exit_position(prices, "a_share_index")

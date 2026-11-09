@@ -271,3 +271,50 @@
 **结论**：可以删旧项目，但删之前建议先把 `quant_code/tests/` 整体归档
 （`git archive` 或直接留一个 tag），而不是直接 `rm -rf`。测试是行为规格，
 删掉后无法从代码反推「当初为什么这样断言」。
+
+---
+
+## 旧项目已删除（2026-11-09）
+
+`<code_root>/quant/quant_code` —— 186 个 `.py` / 61,260 行 / 242 commits —— 已删除。
+
+### 删前做的四件事
+
+| 事项 | 结果 | 位置 |
+|---|---|---|
+| 搬迁数据资产 | 8 个基准 parquet + 3 个股票池 | `bench/` / `pools/` |
+| **冻结基线** | 旧实现的真实输出（101 alpha × 2 / IC × 3 / 31 指标 × 3 / 多重检验 / 40 绩效 × 3 / trend_exit） | `tests/baseline/` |
+| 归档历史 | 完整 git bundle，`git bundle verify` 确认完整 | `../archives/legacy_quant_code.bundle` |
+| 归档测试 | 75 文件 / 1,272 测试源码 | `docs/legacy_tests.tar.gz` |
+
+### 决定性验证
+
+```bash
+PYTHONPATH=<code_root>/quant/quant1_1 python -m pytest tests/
+# 1760 passed, 15 deselected
+```
+
+旧项目不可导入时仍然全绿 —— 这才是「可以删」的判据，不是「文件都在」。
+
+### 冻结基线解决了什么
+
+原先 6 处测试用 `importorskip("quant_code.*")` 与旧实现比对。删掉旧项目后
+它们会自动 skip —— **不失败，但证明链断了**，而「自动 skip 的绿灯」
+比红灯更危险。
+
+改成读 `tests/baseline/*.npz`（旧项目原样输出）后：测试真跑、结论不变、
+任何人可复现。生成器 `tests/baseline/_generate.py` 记录了每份基线的
+输入构造与 seed。
+
+### 仍然保留的知识
+
+* `docs/AGENT.md` —— 硬规则与领域陷阱（提炼自旧项目 360 行 AGENT.md）。
+  这是删代码时**唯一不能用 git 找回**的东西：规则是「为什么」，代码只是「是什么」。
+* `docs/legacy/AGENT_quant_code.md` —— 原文。
+
+### 已知遗留
+
+* `outputs/` 目录（3.1 MB 历史回测 Excel/HTML）随旧项目删除。这些是
+  **产物不是规格**，需要时重跑即可。
+* 旧项目的 `frontend/`（TypeScript）也删了。本项目 Web 层未附前端构建产物，
+  `/` 返回接口清单。

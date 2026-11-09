@@ -349,44 +349,6 @@ class TestFindMacdCross:
 # ===========================================================================
 
 
-class TestAgainstLegacy:
-    """需要旧项目在 ``PYTHONPATH`` 上。缺了就跳过 —— 这是迁移验收用的。"""
-
-    @pytest.mark.parametrize("seed", [0, 42, 123])
-    def test_values_match_legacy(self, seed):
-        legacy = pytest.importorskip("quant_code.backtest.data_handler")
-
-        rng = np.random.default_rng(seed)
-        n = 300
-        close = pd.Series(10 + np.cumsum(rng.normal(0, 0.1, n)))
-        frame = pd.DataFrame(
-            {
-                "Date": pd.date_range("2024-01-01", periods=n),
-                "Open": close.shift(1).fillna(10),
-                "High": close * 1.01,
-                "Low": close * 0.99,
-                "Close": close,
-                "Volume": rng.integers(1000, 5000, n),
-            }
-        )
-        old = legacy.calculate_indicators(legacy.standardize_dataframe(frame.copy()), None)
-        new = ind.calculate_indicators(frame.copy())
-
-        common = [c for c in old.columns if c in new.columns and old[c].dtype.kind in "fi" and new[c].dtype.kind in "fi"]
-        assert len(common) >= 30, f"可比列太少：{len(common)}"
-        for col in common:
-            a = old[col].astype(float)
-            b = new[col].astype(float)
-            if a.notna().any():
-                assert np.nanmax(np.abs(a - b)) < 1e-9, f"{col} 与旧项目不一致"
-            assert (a.isna() == b.isna()).all(), f"{col} 的 NaN 位置与旧项目不一致"
-
-
-# ===========================================================================
-# _div 的安全除法契约
-# ===========================================================================
-
-
 class TestSafeDiv:
     def test_series_denominator(self):
         """分母为 0 / NaN 的位置返回 NaN，不是 inf。"""

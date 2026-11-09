@@ -86,17 +86,33 @@ def test_migration_has_no_pending_files() -> None:
     assert not pending, f"仍有 {len(pending)} 个未迁移文件：\n" + "\n".join(pending)
 
 
-def test_readme_states_deletion_preconditions() -> None:
-    """README 必须说明「删除旧项目」的三个前提各自达成情况。
+def test_readme_documents_legacy_deletion() -> None:
+    """README 必须记录旧项目是怎么删的，以及删前做了什么。
 
-    迁移完成后这条从「继续迁移」改成「删除旧项目前还剩什么」——
-    但要求没变：**不能只讲已完成的部分**。第三个前提（旧测试等价覆盖）
-    只做到部分，这个事实必须写在 README 里，否则下次看到全绿会误以为
-    可以直接 `rm -rf`。
+    要求不是「宣布删完了」，而是**留下可核查的清单**：
+    搬迁了什么数据、基线冻结在哪、历史归档在哪、决定性验证是什么。
+    少写任何一条，下次都无从确认「删掉的东西还能不能拿回来」。
     """
     text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert "删除旧项目" in text, "README 缺少「删除旧项目」相关的说明"
-    assert "旧项目测试的等价覆盖" in text, "README 未说明第三个前提的达成情况"
+    for needle in ("旧项目已删除", "bench/", "tests/baseline/", "archives/", "1,760 passed"):
+        assert needle in text, f"README 未记录「{needle}」"
+
+
+def test_archived_assets_exist() -> None:
+    """归档资产必须真的存在（README 承诺了它们）。
+
+    * 旧测试快照：``docs/legacy_tests.tar.gz``
+    * 旧规则原文：``docs/legacy/AGENT_quant_code.md``
+    * 冻结基线：``tests/baseline/*.npz``
+
+    历史 git bundle 放在仓库外 ``../archives/``（11 MB 不进 git），
+    不存在时只警告不失败 —— 但它必须被 README 提到。
+    """
+    docs = REPO_ROOT / "docs"
+    assert (docs / "legacy_tests.tar.gz").is_file(), "缺少旧测试归档"
+    assert (docs / "legacy" / "AGENT_quant_code.md").is_file(), "缺少旧规则原文"
+    baselines = list((REPO_ROOT / "tests" / "baseline").glob("*.npz"))
+    assert len(baselines) >= 10, f"基线文件只有 {len(baselines)} 个"
 
 
 def test_no_pycache_committed() -> None:

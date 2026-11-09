@@ -509,34 +509,3 @@ class TestSurvivalSummary:
 # ===========================================================================
 # 与旧项目一致性
 # ===========================================================================
-
-
-class TestAgainstLegacy:
-    @pytest.mark.parametrize("seed", [0, 7, 99])
-    def test_ic_series_identical(self, seed):
-        """**迁移验收**：IC 序列必须与旧项目逐位一致。"""
-        legacy = pytest.importorskip("quant_code.factors.factor_ic")
-        frame = _panel(n_codes=25, n_days=150, seed=seed)
-        old = legacy._ic_series(frame.copy(), "factor", freq=10, step=1)
-        new = ic.ic_series(frame.copy(), "factor", freq=10, step=1)
-        both = pd.concat([old.rename("old"), new.rename("new")], axis=1).dropna()
-        assert len(both) > 100
-        assert (both["old"] - both["new"]).abs().max() < 1e-12
-
-    def test_multiple_testing_identical(self):
-        legacy = pytest.importorskip("quant_code.factors.multiple_testing")
-        rng = np.random.default_rng(3)
-        ps = list(rng.random(60))
-        old_thr, old_rej = legacy.bonferroni(ps)
-        new_thr, new_rej = mt.bonferroni(ps)
-        assert old_thr == pytest.approx(new_thr)
-        assert old_rej == new_rej
-
-        _, old_h = legacy.holm(ps)
-        _, new_h = mt.holm(ps)
-        assert old_h == new_h
-
-        old_cut, old_y = legacy.bhy(ps)
-        new_cut, new_y = mt.bhy(ps)
-        assert (math.isnan(old_cut) and math.isnan(new_cut)) or old_cut == pytest.approx(new_cut)
-        assert old_y == new_y

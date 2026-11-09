@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-#: 实测（见 docs/fifty_thousand_etf.md）。
+#: 实测（见 HISTORY.md 3.2 节）。
 MEASURED = {
     "2019-2026": {"cagr": 0.2051, "sharpe": 1.047, "max_dd": -0.209},
     "2020-2026": {"cagr": 0.1882, "sharpe": 0.909, "max_dd": -0.209},

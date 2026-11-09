@@ -149,9 +149,13 @@ def test_three_sources_use_three_distinct_mechanisms() -> None:
 
 
 def test_unification_is_documented() -> None:
-    """「为什么不合并成一个文件」必须有文档，不能只在对话里说过。"""
-    doc = (project_root() / "docs" / "factor_unification.md").read_text(encoding="utf-8")
-    for needle in ("registry", "宽表", "字符串", "长表", "2200" if "2200" in doc else "2,200"):
+    """「为什么不合并成一个文件」必须有文档，不能只在对话里说过。
+
+    全项目只有 ``README.md`` 与 ``HISTORY.md`` 两个 Markdown，所以这段论证
+    落在 ``HISTORY.md`` 的 3.4 节。
+    """
+    doc = (project_root() / "HISTORY.md").read_text(encoding="utf-8")
+    for needle in ("registry", "宽表", "字符串", "长表", "2,200"):
         assert needle in doc, f"文档缺关键论证：{needle}"
 
 
@@ -267,6 +271,6 @@ def test_large_drop_beyond_25pct_counts_as_split_regardless_of_ratio() -> None:
 
 def test_price_basis_is_documented() -> None:
     """价格口径的缺口必须有文档，不能只活在代码注释里。"""
-    doc = (project_root() / "docs" / "factor_count_and_price_basis.md").read_text(encoding="utf-8")
+    doc = (project_root() / "HISTORY.md").read_text(encoding="utf-8")
     for needle in ("157", "分红", "hfq_close", "覆盖率", "拆股"):
         assert needle in doc, f"文档缺关键事实：{needle}"

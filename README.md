@@ -7,10 +7,11 @@
 |---|---|
 | 迁移进度 | **88 / 109 个文件**（另 **3 个**有意删除），约 34,913 / 36,158 行（**96.6%**） |
 | 代码规模 | 88 个文件 / 38,468 行（不含测试；测试 54 个文件 / 20,179 行） |
-| 测试 | **2,005 passed** + 15 network（`pytest -m network` 单独跑） |
+| 测试 | **2,055 passed** + 15 network（`pytest -m network` 单独跑） |
 | 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
 
-进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
+进度明细、硬规则、逐条 bug 与决策推导全部在 **[`HISTORY.md`](HISTORY.md)**。
+**全项目只有这两个 Markdown** —— 光是「是什么、怎么用」，史是「为什么、踩过什么」。
 
 ## 为什么重写
 
@@ -184,7 +185,7 @@ A 股中位价 13.30 元（1 手 1330 元）→ **整组买不进 → 净值恒�
 
 前十轮只在成本侧与因子侧做功，补不上那 11pp —— 不是选股不行，是**在解错
 的那道题上做功**（硬规则本就把「A 股选股跑赢 A 股指数」与「组合层超越纳指」
-分开写）。完整推导见 **[`docs/portfolio_target.md`](docs/portfolio_target.md)**。
+分开写）。完整推导见 **[`HISTORY.md` 3.1 节](HISTORY.md#31-主目标与组合层从-a-股选股到超越纳指)**。
 
 **① 选股按相对收益重测**（`scripts/composite_vs_ashare.py`）：超额年化
 2016-2025 **+4.28pp** / 2020-2025 **+12.17pp**，超额夏普 **+0.190** / **+0.596**。
@@ -216,7 +217,7 @@ A 股 20%~35% × 杠杆 1.2~1.3 是**整片**达标区域。但**胜在边际**�
 
 ### 4.3 容量、价格口径与运行清单
 
-细节见 **[`docs/capacity_and_pricing.md`](docs/capacity_and_pricing.md)**：
+细节见 **[`HISTORY.md` 3.3 节](HISTORY.md#33-容量价格口径与运行清单)**：
 
 * **容量**：成交记录解析外推 `drag(C) ∝ C²`。601898/双均线/5 万上限约
   **576 万**；`base_capital` **必须**与成交同源，混用让结论差 **90 倍**。
@@ -360,58 +361,29 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 
 ## 迁移中发现并修复的 bug
 
-旧项目也存在其中大部分。按严重度排列：
+**44 条，逐条含「问题 / 后果」**，完整表格见
+**[`HISTORY.md` 第四部分](HISTORY.md#第四部分迁移中发现并修复的-bug)**。旧项目也存在其中大部分。
 
-| # | 问题 | 后果 |
+其中**静默失效**（不报错、只是数字悄悄变了）的有 12 条，是这个项目最贵的教训：
+
+| 现象 | 根因 | 差多少 |
 |---|---|---|
-| 1 | `run_timing` 默认 `lag=1` 对经典策略是错的（应为 `lag=0`） | 每笔成交晚一天，年化 2.68% → 4.23% |
-| 2 | 事件→状态用 `cumsum 相减` | 首根有孤立卖点时**整段零成交** |
-| 3 | `size_order` 硬编码 `×0.98` 与 `cash_usage=0.98` 乘两次 | 实际只用 96% 现金 |
-| 4 | `CostProfile.min_commission` 漏传（默认 0=免五） | 小资金回测偏乐观 1.96pp |
-| 5 | `etf_data.hfq_close` 覆盖率 **0.0000**，旧 `corr_matrix` 只判「列存在」 | 相关性全 NaN → 聚类静默退化成空表 |
-| 6 | MACD 策略输出的 `signal` 列与引擎信号列同名 | merge 后 `KeyError: 'signal'` |
-| 7 | BOLL/MACD 指标没再 `shift(1)` | 当根价格参与自己的均值/标准差，判据自我强化 |
-| 8 | `rank_average` 加 NaN 掩码 | 改变了秩的计算基数，60 组里 12 组不一致 |
-| 9 | `ts_argmax` 是距今天数不是 1-based | 差整整一个窗口长度 |
-| 10 | `decay_linear` 提前归一化权重 | 3.3e-16 → 0.04，影响 8 个 alpha |
-| 11 | `signed_power` 溢出 inf | Alpha#84 指数 ±6800 → 308 个 inf → rank 分位 1.0188 > 1 |
-| 12 | `_UnaryOp` 没有 `to_string` | 因子 describe 显示 `<_UnaryOp>` |
-| 13 | `ALIASES` 按编号映射 | 因子库换掉后 `ROE` → `boll_down20` |
-| 14 | `nav_normalized` 除以首日净值 | 应除以初始资金，否则抹掉首日真实信息 |
-| 15 | `spread()` 用 `returns[max(returns)]` | 取键最大不是值最大，符号相反 |
-| 16 | V8 主线程实例析构挂死 | 退出码 124；`atexit.register` 是必须的 |
-| 17 | 新浪日期带 UTC 时区 | `Invalid comparison` |
-| 18 | 股本 join+ffill 整列 NaN | 首日早于/晚于 K 线首日都补不全 |
-| 19 | 「全空即分类标签」丢指标 | 600519 商誉 104 期全空 → 指标数 81→80 且不报错 |
-| 20 | `price_limits` 把除权当脏数据 | 111 处里 107 处是正常送股 |
-| 21 | `price_limits` 跨断层算单日涨跌 | 002898 停牌 2000+ 天 → −95.78% |
-| 22 | `HAVING` 带位置参数 DuckDB 静默返回空集 | 增量判定永久失效 |
-| 23 | `cash_usage` 被静默抵消 | 0.5 仓位实测买 98% |
-| 24 | `FUNDAMENTAL_BOUNDS` 被当成「合法取值范围」而不是「选股风格门槛」 | 按宽区间重写后 `PB` 的 IC 从 +0.27 变 −0.09，**符号反了** |
-| 25 | `classify_alpha` 的 `stddev` 规则排在 `adv+volume`/`vwap`/`ts_argmax` 之前 | 4 个 alpha 类别判错（`Alpha#1` 通道→波动等） |
-| 26 | `classify_alpha` 只认 `indneutralize`，不认项目内的 `_ind(` 简写 | 22 个行业中性 alpha 被判成「量价」/「动量」 |
-| 27 | alpha 与 builtin 的 `required` 是空元组 | 依赖体检把全部 119 个因子报成「依赖齐全」，实际缺列时一行算不出来 |
-| 28 | `_score_frame` 在已排序结果上再 `sort_values` | 快速排序不稳定，打乱并列行序 → 净值差 1.19e-07 且随调仓累积 |
-| 29 | `lot_sizes_for_budget` 用「扣掉已分配后的余额」分配 | 与旧项目的「每轮重新分整笔」不同：某只 3200 股变 3100 |
-| 30 | `detect_splits` 只用「比值落在整数比上」判折算 | **123 只标的 259 处漏修**，22 只累计收益差 >20pp（`159300` 虚高 317.8pp） |
-| 31 | `cagr` 用 `nav[-1] - 1.0` 而不是 `nav[-1]/nav[0]` | 起点非 1.0 时错得离谱：513100 收盘价序列 **61.75% vs 15.56%**（差 46.2pp） |
-| 32 | `scatter_groupby_rolling` 位置层是 object 数组时直接索引 | `IndexError: arrays used as indices must be of integer type`，看不出是索引类型问题 |
-| 33 | `disclosure_deadline` 对非标准报告期静默回退到「+4 个月」 | `2024-11-30 + 4 月` 得 `2025-03-30`，比真年报截止日早 31 天，**财报未披露就被当已披露** |
-| 34 | 价格列漏了 `astype(float).round(3)` | 库里价格是 DuckDB **FLOAT**，`5.31` 读出来是 `5.309999942779541`。旧项目三个引擎都有这步 → 净值差 **3.72e-07**，补上后 maxdiff 恰好 **0.0** |
-| 35 | `standardize_columns` 把 `open` 与 `hfq_open` **都**映射成 `open` | 宽表两列同名 → `ValueError: Cannot set a DataFrame with multiple columns`，报错指向指标赋值、根因在列名映射。修后 33 列指标 maxdiff **0.0** |
-| 36 | `jsonable` 不认 `pd.NaT` | `NaT` 的 MRO 是 `NaTType → datetime.datetime`，绕过所有分支落到 `str(value)` → 前端显示字面量 `"NaT"`，无报错线索 |
-| 37 | `fetch_delisted_codes` **根本没迁** | 退市股不在当日代码池但**历史上有行情**，缺了就是幸存者偏差 —— 不报错，只会让回测好看 |
-| 38 | 退市名单空串码经 `zfill(6)` 变成 `"000000"` | 能通过「6 位数字」检查，变成一个假的退市股。改为先判非空且是数字再补零 |
-| 39 | `period=0` 直接进 `rolling(0)` | pandas 静默返回全 NaN，`dropna` 清空整表 → 表现为「信号表空」，与「样本不足」现象一样。新增 `_require_period()` 覆盖 4 个策略 |
-| 40 | 时序算子按 `(code,date)` 排序后按位置写回原索引 | `DataView` 是 **date-major**，滚动值会错配到别的股票/日期，**不报错但因子完全失真**。改为保留 `_pos` 还原原始行序，并加 date-major 回归测试 |
-| 41 | `WalkForwardEngine.nav` 写的是建仓后的**残余现金** | 建仓后现金≈0，净值曲线看起来像归零。改为每次调仓日「现金 + 持仓收盘市值」 |
-| 42 | 年化基数 252 / 243 / 244 三处并存 | 同一策略换个入口夏普差 1.6%，且无法归因。统一到 `config.TRADING_DAYS_PER_YEAR = 244`，加跨模块一致性测试 |
-| 43 | `WalkForwardEngine` 用**不复权价成交、复权价估值** | 股数按真实报价买入，市值却按 `hfq_close` 计。实测 000001 复权因子 154 倍 → 100 万本金跑出 **2280 万 nav**；`daily_nav` 因首日归一化恰好掩盖。改为成交不复权 / 估值复权并以**买入日因子**折算，卖出兑现持有期收益 |
-| 44 | `daily_nav` 在首次调仓日之前用**未来持仓**估值 | 首个区间从 `all_dates[0]` 起算，却已持有 6 个月后才买入的股票，是标准前视。改为 `before_first` 填 `initial_cash` 并去掉首日归一化，使 `nav`/`daily_nav` 调仓日逐点相等 |
+| 净值曲线看起来像归零 | `nav` 写的是建仓后残余现金 | 现金≈0 |
+| 100 万跑出 2280 万 nav | 不复权成交 + 复权估值 | 复权因子 154 倍 |
+| 相关性全 NaN → 聚类空表 | `hfq_close` 覆盖率 0，只判「列存在」 | 静默退化 |
+| 119 个因子报「依赖齐全」 | alpha/builtin 的 `required` 是空元组 | 缺列时一行算不出 |
+| 回测好看 | `fetch_delisted_codes` 根本没迁 | 幸存者偏差 |
+| 因子完全失真 | 时序算子按 `(code,date)` 排序后按位置写回 date-major 索引 | 值错配到别股 |
+| 财报未披露就被当已披露 | `disclosure_deadline` 对非标准报告期静默回退 | 早 31 天 |
+| 前端显示字面量 `"NaT"` | `jsonable` 不认 `pd.NaT`（MRO 绕过所有分支） | 无报错线索 |
+| `PB` 的 IC 从 +0.27 变 −0.09 | `FUNDAMENTAL_BOUNDS` 被当成取值范围 | 符号反了 |
+| 259 处拆股漏修 | `detect_splits` 只认整数比 | 22 只差 >20pp |
+| 增量判定永久失效 | `HAVING` 带位置参数 DuckDB 静默返回空集 | 永不更新 |
+| 净值低 25% | 部分成交时 `holdings.pop(code)` 丢股 | 无现金补偿 |
 
 ## 为什么不迁移三个文件
 
-MIGRATION.md 里标 `[-]`：
+HISTORY.md 第二部分里标 `[-]`：
 
 * **`factors/formula_kernels.py`**（216 行 numba 内核）：`ops.py` 已用纯 numpy
   实现全部 19 个算子并验证逐位一致，且**去掉 numba 后更快**（IC 计算
@@ -456,7 +428,7 @@ MIGRATION.md 里标 `[-]`：
 
 ```bash
 export PYTHONIOENCODING=utf-8      # Windows 控制台必须
-python -m pytest                    # 2,005 passed（默认跳过 network）
+python -m pytest                    # 2,055 passed（默认跳过 network）
 python -m pytest -m network         # 跑需要真实网络的测试
 python -m ruff check . && python -m black --check .
 ```
@@ -491,6 +463,10 @@ Bonferroni+Holm+BHY / 40 个绩效指标 × 3 / hs300 趋势退出锚点。
 
 ### 还留了什么
 
-* `docs/AGENT.md` —— 从旧项目 360 行规则里提炼的**硬规则与领域陷阱**
-  （价格精度、未来函数、涨跌停量纲、分组选择偏差、JSON NaN……）。
-* `docs/legacy/AGENT_quant_code.md` —— 旧规则原文。
+* **`HISTORY.md` 第一部分** —— 从旧项目 360 行规则里提炼的**硬规则与领域陷阱**
+  （价格精度、未来函数、涨跌停量纲、分组选择偏差、JSON NaN……），仍然生效。
+* 旧项目的规则原文与逐轮历史已从工作区删除（全项目只留两个 `.md`），
+  但**可完整恢复**：`git clone ../archives/legacy_quant_code.bundle`。
+  已实测该 bundle（242 commits / 11 MB）内含 `AGENT.md` / `README.md` /
+  `docs/history.md` / `docs/history-2.md` / `docs/history-3.md` /
+  `docs/strategy-library.md`。

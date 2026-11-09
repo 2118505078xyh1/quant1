@@ -76,6 +76,37 @@ def prepare_price_frame(frame: pd.DataFrame, *, require_positive_adjusted: bool 
     return out
 
 
+def _require_period(**named: Any) -> None:
+    """校验周期类参数为正整数（且快线严格短于慢线）。
+
+    Args:
+        **named: 参数名 -> 值。名字含 ``short``/``fast`` 的视为快线，
+            含 ``long``/``slow`` 的视为慢线。
+
+    Raises:
+        ValueError: 任一周期 <= 0，或快线周期 >= 慢线周期。
+
+    Note:
+        **校验必须显式。** 旧项目只有 ``BollBreakout`` 检查参数，
+        ``period=0`` 直接进 ``rolling(0)`` —— pandas 会静默返回全 NaN，
+        然后 ``dropna`` 把整表清空，表现为「信号表是空的」而不是报错。
+        这与「样本不足」在现象上完全一样，排查时看不出是参数问题。
+
+        快慢线顺序也要查：``short >= long`` 时短均线恒在长均线上方
+        （或恒下方），策略永不触发，同样表现为「没有信号」。
+    """
+    for key, value in named.items():
+        number = int(value)
+        if number <= 0:
+            raise ValueError(f"{key} 必须为正整数，收到 {value!r}")
+    short_key = next((k for k in named if "short" in k or "fast" in k), None)
+    long_key = next((k for k in named if "long" in k or "slow" in k), None)
+    if short_key and long_key and int(named[short_key]) >= int(named[long_key]):
+        # 消息里用**实际参数名**（``fast``/``short_period``），调用方看报错
+        # 就能知道是哪个参数错了，不必回头查签名。
+        raise ValueError(f"{short_key} 必须小于 {long_key}（收到 {named[short_key]} >= {named[long_key]}）")
+
+
 def _two_state_events(state_raw: pd.Series) -> tuple[pd.Series, pd.Series]:
     """把「三态序列」转成穿越事件（用于均线类策略）。
 
@@ -203,6 +234,7 @@ class SMACross(BaseStrategy):
     DEFAULT_PARAMS = {"period": 20}
 
     def _signals(self) -> tuple[pd.Series, pd.Series]:
+        _require_period(period=self.params["period"])
         period = int(self.params["period"])
         col = f"ma{period}"
         self.df[col] = self.df["pre_close"].rolling(window=period).mean()
@@ -239,6 +271,7 @@ class DMACross(BaseStrategy):
         self.signal = None
 
     def _signals(self) -> tuple[pd.Series, pd.Series]:
+        _require_period(short_period=self.params["short_period"], long_period=self.params["long_period"])
         short = int(self.params["short_period"])
         long_ = int(self.params["long_period"])
         short_col, long_col = f"ma{short}", f"ma{long_}"
@@ -299,6 +332,7 @@ class DonchianBreakout(BaseStrategy):
     DEFAULT_PARAMS = {"period": 20}
 
     def _signals(self) -> tuple[pd.Series, pd.Series]:
+        _require_period(period=self.params["period"])
         period = int(self.params["period"])
         # 用 shift(1) 避免「当根 pre_close 参与自己的最大值」—— 那样任何
         # 上涨日都会 ``pre_close >= max`` 恒真，等于每天报突破。
@@ -332,6 +366,7 @@ class MACDCross(BaseStrategy):
     DEFAULT_PARAMS = {"fast": 12, "slow": 26, "signal": 9}
 
     def _signals(self) -> tuple[pd.Series, pd.Series]:
+        _require_period(fast=self.params["fast"], slow=self.params["slow"], signal=self.params["signal"])
         fast = int(self.params["fast"])
         slow = int(self.params["slow"])
         signal_n = int(self.params["signal"])

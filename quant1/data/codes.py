@@ -368,13 +368,175 @@ __all__ = [
     "COMPLETENESS_RATIO",
     "DelistedInfo",
     "DelistedPool",
+    "clear_delisted_cache",
     "codes_from_csv",
     "codes_from_db",
     "codes_from_index",
     "codes_on_date",
+    "fetch_delisted_codes",
     "finance_codes",
     "latest_complete_date",
     "merge_code_pools",
+    "missing_delisted_codes",
     "normalize_codes",
     "resolve_date",
 ]
+
+
+#: 退市名单的进程内缓存（``{"key": 是否含 B 股, "value": 名单}``）。
+#:
+#: 退市名单**一天最多变一次**（交易所发公告），而拉一次要 **5 秒**
+#: （两个 HTTP 请求）。一键更新每次全市场都要调 :func:`fetch_delisted_codes`
+#: 判「是否已齐」，不缓存就是每次白花 5 秒。
+_DELISTED_CACHE: dict[str, Any] = {}
+
+
+def _to_date_text(value: Any) -> str | None:
+    """把源端的日期字段统一成 ``YYYY-MM-DD`` 或 ``None``。
+
+    Args:
+        value: 源端原始值（可能是 ``Timestamp`` / 字符串 / ``NaN``）。
+
+    Returns:
+        str | None: 规范化日期文本。
+
+    Note:
+        **无法解析时返回 ``None`` 而不是原样字符串。** 原样返回会让缓存里
+        混进 ``"NaT"`` / ``"--"`` 这类值，下游 ``sorted`` 或日期比较时才炸，
+        而那时已经离根因很远了。
+    """
+    if value is None:
+        return None
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    try:
+        return pd.Timestamp(value).strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def fetch_delisted_codes(include_b_share: bool = False, use_cache: bool = True) -> list[DelistedInfo]:
+    """拉取沪深两市退市股名单。
+
+    Args:
+        include_b_share: 是否保留 B 股（``900xxx`` / ``200xxx``）。
+            默认 ``False`` —— B 股不在 A 股面板口径内。
+        use_cache: 是否用进程内缓存，默认 ``True``。
+
+    Returns:
+        list[DelistedInfo]: 按代码排序；两个源都失败时返回**空列表**。
+
+    Note:
+        **`akshare` 惰性导入**（可选依赖）。缺依赖时返回空列表并记 warning，
+        而不是抛异常 —— 调用方（数据面板）应该能继续显示其他信息。
+
+        **只在成功拿到数据时缓存。** 源端挂了返回空列表，不该把「空」也
+        缓存一天 —— 那会让当天的所有更新都误以为「没有退市股」。
+
+        为什么要拉退市名单：退市股不在当日代码池里，但**历史上有行情**。
+        策略回测到 2015 年却缺了当年退市的票，等于幸存者偏差。
+    """
+    key = bool(include_b_share)
+    if use_cache and _DELISTED_CACHE.get("key") == key:
+        return list(_DELISTED_CACHE["value"])
+    result = _fetch_delisted_uncached(include_b_share)
+    if use_cache and result:
+        _DELISTED_CACHE.update({"key": key, "value": list(result)})
+    return result
+
+
+def clear_delisted_cache() -> None:
+    """清空退市名单缓存（测试与手动刷新用）。"""
+    _DELISTED_CACHE.clear()
+
+
+def _fetch_delisted_uncached(include_b_share: bool) -> list[DelistedInfo]:
+    """真正去拉名单的实现（不带缓存）。
+
+    Args:
+        include_b_share: 是否保留 B 股。
+
+    Returns:
+        list[DelistedInfo]: 按代码排序。
+
+    Note:
+        两个源端**列名不一致**（沪：``公司代码``/``公司简称``/``暂停上市日期``；
+        深：``证券代码``/``证券简称``/``终止上市日期``），这里统一成
+        :class:`DelistedInfo`。
+
+        **单个市场失败不拖垮另一个** —— 沪市偶发超时不该让整个退市名单为空。
+    """
+    try:
+        import akshare as ak
+    except ImportError:  # pragma: no cover - 依赖缺失
+        logger.warning("未安装 akshare，无法拉取退市名单。pip install akshare")
+        return []
+
+    sources = (
+        ("sh", lambda: ak.stock_info_sh_delist(), {"code": "公司代码", "name": "公司简称", "delist": "暂停上市日期"}),
+        ("sz", lambda: ak.stock_info_sz_delist(symbol="终止上市公司"), {"code": "证券代码", "name": "证券简称", "delist": "终止上市日期"}),
+    )
+    out: list[DelistedInfo] = []
+    for market, fetch, cols in sources:
+        try:
+            frame = fetch()
+        except Exception as exc:  # noqa: BLE001 - akshare 异常类型不稳定
+            logger.warning("拉取 %s 退市名单失败：%s: %s", market, type(exc).__name__, exc)
+            continue
+        if frame is None or getattr(frame, "empty", True):
+            continue
+        if cols["code"] not in frame.columns:
+            logger.warning("%s 退市名单缺列 %r（实际列 %r）", market, cols["code"], list(frame.columns)[:8])
+            continue
+        for row in frame.to_dict("records"):
+            raw = row.get(cols["code"])
+            if raw is None or pd.isna(raw):
+                continue
+            # 源端有时给 int(600001)，有时给 str；统一成 6 位字符串。
+            text = str(raw).strip().split(".")[0]
+            # 空串/纯符号先剔除再 zfill —— 否则 ``"".zfill(6)`` 得到
+            # ``"000000"``，能通过「6 位数字」检查，变成一个假的退市股。
+            if not text or not text.lstrip("-").isdigit():
+                continue
+            code = text.zfill(6)
+            if len(code) != 6:
+                continue
+            if not include_b_share and code[0] not in A_SHARE_PREFIXES:
+                continue
+            out.append(
+                DelistedInfo(
+                    code=code,
+                    name=str(row.get(cols["name"], "") or "").strip(),
+                    delist_date=_to_date_text(row.get(cols["delist"])),
+                    exchange=market,
+                )
+            )
+    # 两个源理论上不重叠，但去重成本极低，且能防源端改版后重复。
+    seen: dict[str, DelistedInfo] = {}
+    for info in out:
+        seen.setdefault(info.code, info)
+    result = sorted(seen.values(), key=lambda x: x.code)
+    logger.info("退市名单：%d 只（含 B 股=%s）", len(result), include_b_share)
+    return result
+
+
+def missing_delisted_codes(infos: list[DelistedInfo] | None = None, con: Any = None) -> list[str]:
+    """找出退市名单里**还没入库**的代码。
+
+    Args:
+        infos: 退市名单；``None`` 时现拉。
+        con: DuckDB 连接；``None`` 时取默认只读连接。
+
+    Returns:
+        list[str]: 缺失的代码（升序）。
+    """
+    if infos is None:
+        infos = fetch_delisted_codes()
+    if not infos:
+        return []
+    if con is None:
+        con = db.connect(None, read_only=True)
+    return DelistedPool(infos=list(infos)).codes_missing_from(con)

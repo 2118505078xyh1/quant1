@@ -37,6 +37,7 @@ if __package__ is None or __package__ == "":
 
 from quant1.factors import dashboard as fd
 from quant1.factors import registry as R
+from quant1.factors.gate import TradabilityGate, gate_factors
 
 #: 可交易判据（与 :func:`quant1.factors.ic.tradability_table` 一致）。
 MAX_TURNOVER = 0.5
@@ -150,6 +151,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {'因子':<16}{'类别':<10}{'IC':>8}{'IC_IR':>8}{'换手':>8}{'年化摩擦':>10}")
         for _, r in passed.iterrows():
             print(f"  {str(r['factor']):<16}{str(r['category']):<10}{r['IC']:>8.4f}{r['IC_IR']:>8.3f}{r['换手']:>8.1%}{r['年化摩擦']:>10.2%}")
+
+    # ---- 4. 用正式闸门跑一遍（与上面的内联逻辑互为校验）----
+    print()
+    print("-" * 92)
+    print("正式闸门（quant1.factors.gate）")
+    print("-" * 92)
+    gate_input = table.rename(columns={"换手": "turnover", "秩自相关": "rank_autocorr"})
+    for label, gate in (("默认档", TradabilityGate()), ("严格档", TradabilityGate.strict())):
+        result = gate_factors(gate_input, gate)
+        print(f"  {label}：{result.n_passed} 通过 / {result.n_rejected} 被拒")
+        for reason, count in result.reject_summary().items():
+            print(f"    拒因 {reason}: {count}")
 
     print()
     print("=" * 92)

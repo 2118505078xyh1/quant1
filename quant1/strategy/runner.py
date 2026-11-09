@@ -382,7 +382,7 @@ def timing_to_frames(result: TimingResult) -> tuple[pd.DataFrame, pd.DataFrame]:
         * ``value_df``: index 为 ``date``，含 ``strategy_value``（净值 / 初始
           资金，**基准点 1.0**）与 ``hold_value``（同期买入持有 / 初始资金）。
         * ``trade_df``: 列 ``date``/``action``/``size``/``price``/``commission``/
-          ``pnl``。
+          ``impact``/``pnl``。``impact`` 是冲击成本归因（已含在成交价里）。
 
     Note:
         ``strategy_value`` 除以**初始资金**而不是首日净值。首日若已建仓且
@@ -398,7 +398,9 @@ def timing_to_frames(result: TimingResult) -> tuple[pd.DataFrame, pd.DataFrame]:
         因此不参与任何超额收益计算。
     """
     if result.daily.empty:
-        return pd.DataFrame(columns=["strategy_value", "hold_value"]), pd.DataFrame(columns=["date", "action", "size", "price", "commission", "pnl"])
+        return pd.DataFrame(columns=["strategy_value", "hold_value"]), pd.DataFrame(
+            columns=["date", "action", "size", "price", "commission", "impact", "pnl"]
+        )
 
     daily = result.daily.copy()
     daily["date"] = pd.to_datetime(daily["date"])
@@ -412,7 +414,7 @@ def timing_to_frames(result: TimingResult) -> tuple[pd.DataFrame, pd.DataFrame]:
     )
 
     if not result.trades:
-        trade_df = pd.DataFrame(columns=["date", "action", "size", "price", "commission", "pnl"])
+        trade_df = pd.DataFrame(columns=["date", "action", "size", "price", "commission", "impact", "pnl"])
     else:
         rows: list[dict[str, Any]] = []
         # 卖出时用「卖出价 × 股数 - 佣金」减「成本价 × 股数 + 佣金」。
@@ -434,6 +436,7 @@ def timing_to_frames(result: TimingResult) -> tuple[pd.DataFrame, pd.DataFrame]:
                     "size": int(t.shares),
                     "price": float(t.price),
                     "commission": float(t.commission),
+                    "impact": float(t.impact),
                     "pnl": pnl,
                 }
             )
@@ -686,14 +689,15 @@ def run_sma_period_grid(
 
 
 def save_outputs(result: BacktestResult, out_dir: Path | None = None) -> dict[str, Path]:
-    """把回测结果落盘为 xlsx / html / png 三件套。
+    """把回测结果落盘为 xlsx / html / png + manifest 四件套。
 
     Args:
         result: :func:`run_backtest` 的返回值。
         out_dir: 输出目录，默认仓库根下 ``outputs/``。
 
     Returns:
-        dict: ``{"xlsx": ..., "html": ..., "png": ...}``。
+        dict: ``{"xlsx": ..., "html": ..., "png": ..., "manifest": ...}``。
+            清单写入失败时不含 ``manifest`` 键（其它产物不受影响）。
 
     Note:
         基准序列缺失时用全 1 兜底 —— 画图函数要求两条曲线等长，
@@ -701,10 +705,14 @@ def save_outputs(result: BacktestResult, out_dir: Path | None = None) -> dict[st
 
         ``plot_performance`` 内部会关 figure，所以循环批量落盘不会
         内存持续上涨。
+
+        **manifest 是附加产物，写失败只告警。** 回测结果本身已经落盘，
+        不该因为 git 命令超时或磁盘权限问题把整个流程判失败。
     """
     from quant1.metrics.html_report import generate_html_report
     from quant1.metrics.logs import get_his_list
     from quant1.metrics.plotting import plot_performance
+    from quant1.strategy.manifest import write_manifest
 
     target_dir = Path(out_dir) if out_dir is not None else _repo_root() / "outputs"
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -727,7 +735,18 @@ def save_outputs(result: BacktestResult, out_dir: Path | None = None) -> dict[st
         png_path,
         result.strategy_name,
     )
-    return {"xlsx": xlsx_path, "html": html_path, "png": png_path}
+
+    manifest_path = target_dir / f"{stem}.manifest.json"
+    try:
+        write_manifest(
+            result,
+            manifest_path,
+            artifacts={"xlsx": xlsx_path.name, "html": html_path.name, "png": png_path.name},
+        )
+    except Exception as exc:  # noqa: BLE001 - 清单是附加产物，不能拖垮落盘
+        logger.warning("manifest 写入失败（%s）：%s", manifest_path, exc)
+        return {"xlsx": xlsx_path, "html": html_path, "png": png_path}
+    return {"xlsx": xlsx_path, "html": html_path, "png": png_path, "manifest": manifest_path}
 
 
 # --------------------------------------------------------------------------

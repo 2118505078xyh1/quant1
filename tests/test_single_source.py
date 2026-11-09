@@ -16,6 +16,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from quant1.paths import project_root
@@ -307,3 +308,68 @@ def test_etf_core_has_no_io_imports() -> None:
             if node.module.startswith(banned):
                 found.append(node.module)
     assert not found, f"etf_core 不该依赖这些（它要保持纯计算）：{found}"
+
+
+# ===========================================================================
+# 函数体级重复（不限同名）
+# ===========================================================================
+
+
+def test_no_duplicate_function_bodies_in_factors() -> None:
+    """``factors/`` 内**不允许存在函数体完全相同的实现**（不管叫什么名字）。
+
+    为什么按「函数体 AST 指纹」而不是「同名」分组：`calc.py` 里
+    ``calculate_accrual_factor`` / ``calculate_asset_turnover_factor`` /
+    ``calculate_amihud_factor`` / ``calculate_pv_corr_factor`` 是同一个模板的
+    四份拷贝，但**名字各不相同** —— 按名字分组会漏掉它们（我第一次就漏了）。
+
+    这条测试是「四份包装函数合并成 ``_attach_column``」的回归锁：谁再复制
+    一份模板出来就会红。
+    """
+    bodies: dict[str, list[str]] = {}
+    for path in sorted((PACKAGE / "factors").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and len(node.body) >= 3:
+                fp = ast.dump(ast.Module(body=node.body, type_ignores=[]))
+                bodies.setdefault(fp, []).append(f"{path.name}:{node.name}")
+    dups = {k: v for k, v in bodies.items() if len(v) > 1}
+    assert not dups, "发现函数体完全相同的实现（应提取公共函数）：" + str(list(dups.values()))
+
+
+def test_calc_wrappers_share_one_template() -> None:
+    """四个 ``calculate_*_factor`` 必须都走 ``_attach_column``。
+
+    它们原先各写一遍「取值 → 判 None → 写列」。「缺列时原样返回、
+    不抛异常」这条约定维护四次，漏一处就变成 ``KeyError``，
+    而看板上只会显示「这个因子算不出来」。
+    """
+    from quant1.factors import calc
+
+    assert hasattr(calc, "_attach_column")
+    text = (PACKAGE / "factors" / "calc.py").read_text(encoding="utf-8")
+    for name in (
+        "calculate_accrual_factor",
+        "calculate_asset_turnover_factor",
+        "calculate_amihud_factor",
+        "calculate_pv_corr_factor",
+    ):
+        tree = ast.parse(text)
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                calls = [n.func.id for n in ast.walk(node) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+                assert "_attach_column" in calls, f"{name} 应改用 _attach_column"
+                break
+
+
+def test_attach_column_missing_input_returns_frame_unchanged() -> None:
+    """``_attach_column`` 在 ``values is None`` 时必须原样返回**同一个对象**。
+
+    「缺列时不抛异常、返回原表」是四个包装函数的共同约定。返回副本也能让
+    测试过，但会让调用方误以为拿到了新表。
+    """
+    from quant1.factors.calc import _attach_column
+
+    frame = pd.DataFrame({"a": [1.0, 2.0]})
+    assert _attach_column(frame, None, "x", inplace=True) is frame
+    assert "x" not in frame.columns

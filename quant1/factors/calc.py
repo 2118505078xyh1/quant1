@@ -487,44 +487,51 @@ def calculate_ma_factor(frame: pd.DataFrame, M: int = 10, *, _codes_int: np.ndar
     return frame
 
 
-def calculate_accrual_factor(frame: pd.DataFrame, inplace: bool = False) -> pd.DataFrame:
-    """计算应计利润因子（``accrual`` 列）；缺列时原样返回。"""
-    values = accrual(frame)
+def _attach_column(frame: pd.DataFrame, values, column: str, inplace: bool) -> pd.DataFrame:
+    """把因子值写成一列；``values is None``（缺原始列）时原样返回。
+
+    Args:
+        frame: 长表。
+        values: 因子值序列，或 ``None``（表示缺列、算不出来）。
+        column: 目标列名。
+        inplace: 是否就地写入。
+
+    Returns:
+        pd.DataFrame: 含新列的表（或原表）。
+
+    Note:
+        ``calculate_accrual_factor`` / ``calculate_asset_turnover_factor`` /
+        ``calculate_amihud_factor`` / ``calculate_pv_corr_factor`` 原本是
+        **四份逐字相同的模板**（取值 → 判 None → 写列 → 返回），差别只有
+        「调哪个内核」和「列名叫什么」。四份各自演化意味着「缺列时返回原表」
+        这条约定要维护四次 —— 漏一处就会让某个因子在缺列时抛 ``KeyError``
+        而不是静默跳过，而看板上只会显示「这个因子算不出来」。
+    """
     if values is None:
         return frame
     out = frame if inplace else frame.copy()
-    out["accrual"] = values
+    out[column] = values
     return out
+
+
+def calculate_accrual_factor(frame: pd.DataFrame, inplace: bool = False) -> pd.DataFrame:
+    """计算应计利润因子（``accrual`` 列）；缺列时原样返回。"""
+    return _attach_column(frame, accrual(frame), "accrual", inplace)
 
 
 def calculate_asset_turnover_factor(frame: pd.DataFrame, inplace: bool = False) -> pd.DataFrame:
     """计算资产周转率因子（``asset_turnover`` 列）；缺列时原样返回。"""
-    values = asset_turnover(frame)
-    if values is None:
-        return frame
-    out = frame if inplace else frame.copy()
-    out["asset_turnover"] = values
-    return out
+    return _attach_column(frame, asset_turnover(frame), "asset_turnover", inplace)
 
 
 def calculate_amihud_factor(frame: pd.DataFrame, period: int = 20, inplace: bool = False, *, _codes_int: np.ndarray | None = None) -> pd.DataFrame:
     """计算 Amihud 非流动性因子（``amihud{period}`` 列）；缺列时原样返回。"""
-    values = amihud(frame, period, codes=_codes_int)
-    if values is None:
-        return frame
-    out = frame if inplace else frame.copy()
-    out[f"amihud{period}"] = values
-    return out
+    return _attach_column(frame, amihud(frame, period, codes=_codes_int), f"amihud{period}", inplace)
 
 
 def calculate_pv_corr_factor(frame: pd.DataFrame, period: int = 20, inplace: bool = False, *, _codes_int: np.ndarray | None = None) -> pd.DataFrame:
     """计算量价相关因子（``pvcorr{period}`` 列）；缺列时原样返回。"""
-    values = pv_corr(frame, period, codes=_codes_int)
-    if values is None:
-        return frame
-    out = frame if inplace else frame.copy()
-    out[f"pvcorr{period}"] = values
-    return out
+    return _attach_column(frame, pv_corr(frame, period, codes=_codes_int), f"pvcorr{period}", inplace)
 
 
 # --------------------------------------------------------------------------

@@ -269,3 +269,120 @@ class TestFinanceAgainstLegacy:
         frame = fin.fetch_ths_indicators("600519")
         assert frame.shape == (104, 25)
         assert frame.columns[0] == "报告期"
+
+
+# ===========================================================================
+# TTM 口径：必须是**标准 TTM**，且用真实数据的形态验证
+# ===========================================================================
+#
+# 背景：这份 docstring 曾经说「结果是 8 而不是 14，所以不是标准 TTM」——
+# 那是把正确答案当成了 bug。8 就是标准 TTM（5 + 4 - 1 = 8）。
+# 这段错误描述会让人误以为所有基本面因子不可信，而基本面因子恰恰是
+# **唯一低换手、扣费后仍有 alpha** 的那一批（ROE_TTM 换手 5.0%、
+# GPM 2.1%、DAR 1.9%）。口径不可疑是它们能被用的前提。
+
+
+def test_calc_ttm_is_standard_ttm() -> None:
+    """**标准 TTM = 本期累计 + 上年全年 − 上年同期累计。**
+
+    ``NP`` = 1..8 时，2024 年四个季度的 TTM 都应等于 8：
+
+    * 2024-03-31: 5 + 4 − 1 = 8
+    * 2024-06-30: 6 + 4 − 2 = 8
+    * 2024-09-30: 7 + 4 − 3 = 8
+    * 2024-12-31: 8 + 4 − 4 = 8
+    """
+    import pandas as pd
+
+    from quant1.data.big_table import calc_ttm
+
+    dates = ["2023-03-31", "2023-06-30", "2023-09-30", "2023-12-31", "2024-03-31", "2024-06-30", "2024-09-30", "2024-12-31"]
+    frame = pd.DataFrame([{"report_code": "X", "report_date": d, "NP": float(i + 1)} for i, d in enumerate(dates)])
+    out = calc_ttm(frame, ["NP"])
+
+    assert out["NP_TTM"].iloc[:4].isna().all(), "前 4 期没有上年数据，应为 NaN"
+    assert out["NP_TTM"].iloc[4:].tolist() == [8.0, 8.0, 8.0, 8.0]
+
+
+def test_calc_ttm_matches_hand_computed_formula() -> None:
+    """与「本期 + 上年全年 − 上年同期」手算逐位一致（多只股票混合）。"""
+    import numpy as np
+    import pandas as pd
+
+    from quant1.data.big_table import calc_ttm
+
+    quarters = ["03-31", "06-30", "09-30", "12-31"]
+    rng = np.random.default_rng(2026)
+    rows = []
+    truth = {}
+    for code in ("000001", "600000"):
+        # 累计值形态：Q1 < H1 < 9M < 全年
+        base = rng.uniform(1e9, 5e9)
+        for year in (2022, 2023, 2024):
+            level = base * (1 + 0.1 * (year - 2022))
+            for idx, q in enumerate(quarters, start=1):
+                value = level * idx / 4.0
+                rows.append({"report_code": code, "report_date": f"{year}-{q}", "NP": value})
+                truth[(code, f"{year}-{q}")] = value
+
+    out = calc_ttm(pd.DataFrame(rows), ["NP"])
+    for _, row in out.iterrows():
+        code, date = str(row["report_code"]), str(row["report_date"])
+        year = date[:4]
+        month = date[5:]  # "03-31" / "06-30" / ...
+        if year == "2022":
+            assert pd.isna(row["NP_TTM"]), f"{(code, date)} 应无上年数据"
+            continue
+        prev_year = str(int(year) - 1)
+        full_prev = truth[(code, f"{prev_year}-12-31")]
+        same_prev = truth[(code, f"{prev_year}-{month}")]
+        want = truth[(code, date)] + full_prev - same_prev
+        assert row["NP_TTM"] == pytest.approx(want, rel=1e-12), f"{(code, date)} 不符"
+
+
+def test_calc_ttm_is_not_rolling_four_sum() -> None:
+    """**不是「4 期滚动和」。** 财报是累计值，滚动和会放大 4 倍。
+
+    这条测试区分「标准 TTM」和「错把累计值当单季值」这个常见错误。
+    用累计值形态的输入时，两者结果完全不同。
+    """
+    import pandas as pd
+
+    from quant1.data.big_table import calc_ttm
+
+    # 严格的累计值：Q1=1, H1=2, 9M=3, 全年=4（每年都一样）
+    dates = [f"{y}-{q}" for y in (2022, 2023, 2024) for q in ("03-31", "06-30", "09-30", "12-31")]
+    values = [1.0, 2.0, 3.0, 4.0] * 3
+    frame = pd.DataFrame([{"report_code": "X", "report_date": d, "NP": v} for d, v in zip(dates, values, strict=True)])
+    out = calc_ttm(frame, ["NP"])
+
+    # 标准 TTM：2023-03-31 = 1 + 4 - 1 = 4
+    assert out["NP_TTM"].iloc[4] == pytest.approx(4.0)
+    # 4 期滚动和会给出 1+2+3+4 = 10 —— 差 2.5 倍
+    rolling = out["NP"].rolling(4).sum().iloc[4]
+    assert rolling == pytest.approx(10.0)
+    assert out["NP_TTM"].iloc[4] != pytest.approx(rolling)
+
+
+def test_calc_ttm_handles_gaps() -> None:
+    """中间缺季度时不崩，结果可能为 NaN 但不产生错误数字。"""
+    import pandas as pd
+
+    from quant1.data.big_table import calc_ttm
+
+    dates = ["2022-12-31", "2023-03-31", "2023-09-30", "2023-12-31", "2024-03-31"]  # 缺 2023-06-30
+    frame = pd.DataFrame([{"report_code": "X", "report_date": d, "NP": float(i + 1)} for i, d in enumerate(dates)])
+    out = calc_ttm(frame, ["NP"])
+    assert len(out) == len(dates)
+    assert "NP_TTM" in out.columns
+
+
+def test_calc_ttm_missing_column_is_noop() -> None:
+    """列不存在时原样返回，不抛 KeyError。"""
+    import pandas as pd
+
+    from quant1.data.big_table import calc_ttm
+
+    frame = pd.DataFrame({"report_code": ["X"], "report_date": ["2024-03-31"], "other": [1.0]})
+    out = calc_ttm(frame, ["NP"])
+    assert "NP_TTM" not in out.columns

@@ -51,7 +51,7 @@
 | `[x]` | `compact_stocks_table.py` | 167 | `data/compact.py` | optimize() |
 | `[x]` | `create_big_table.py` | 513 | `data/big_table.py` | 宽表 + PIT + 增量 |
 | `[x]` | `rebuild_database.py` | 116 | `data/pipeline.py` | 重建库（并入管线） |
-| `[ ]` | `stock_screen.py` | 441 | `data/screen.py` | 粗筛池 |
+| `[x]` | `stock_screen.py` | 441 | `data/screen.py` | 粗筛池（逐日滚动 + 确定性 tie-breaker） |
 
 ## 第四批：回测引擎（`quant1/backtest/`）
 
@@ -131,17 +131,17 @@
 | 状态 | 旧文件 | 行数 | 新文件 | 说明 |
 |---|---|---|---|---|
 | `[x]` | `factor_zoo.py` 面板/回测 | 1597 | `factors/zoo.py` | 面板+分位回测+IC（逐位一致） |
-| `[ ]` | `ic_on_screen.py` | 314 | `scripts/ic_screen.py` | 粗筛 IC |
+| `[x]` | `ic_on_screen.py` | 314 | `scripts/screen.py` | 粗筛 IC（4 脚本合并） |
 | `[ ]` | `ic_is_oos.py` | 557 | `scripts/ic_is_oos.py` | IS/OOS |
 | `[x]` | `composite_on_screen.py` | 515 | `factors/composite_backtest.py` | 组合回测（并入合成层） |
 | `[ ]` | `multi_factor_vs_ndx.py` | 576 | `scripts/vs_benchmark.py` | 对基准 |
 | `[ ]` | `param_sweep.py` | 410 | `scripts/sweep.py` | 参数扫描 |
 | `[ ]` | `weekly_holding_compare.py` | 679 | `scripts/weekly.py` | 周度对比 |
 | `[ ]` | `value_filter_experiment.py` | 318 | `scripts/value_filter.py` | 价值过滤 |
-| `[ ]` | `backfill_gap.py` | 222 | `scripts/backfill.py` | 补缺 |
-| `[ ]` | `clean_outputs.py` | 89 | `scripts/clean.py` | 清理 |
+| `[x]` | `backfill_gap.py` | 222 | `scripts/screen.py` | 补缺（并入 screen） |
+| `[x]` | `clean_outputs.py` | 89 | `scripts/screen.py` | 清理（并入 screen） |
 | `[x]` | `etf_*.py` | 1430 | `scripts/etf.py` | 6 个脚本合并（60 项对照全一致） |
-| `[ ]` | `export_strategy_library.py` | 115 | `scripts/export.py` | 导出 |
+| `[x]` | `export_strategy_library.py` | 115 | `scripts/screen.py` | 导出（并入 screen） |
 
 ## 第九批：Web（`quant1/web/`）
 
@@ -161,7 +161,7 @@
 | `[x]` | `fees.py` | 65 | `quant1/config.py` | commission() |
 | `[x]` | `indicators.py` + `data_handler` | 487+175 | `factors/indicators.py` | 31 列指标，与旧版逐值一致 |
 | `[ ]` | `stock_code.py` | 136 | `quant1/data/codes.py` | 代码标准化 |
-| `[ ]` | `path_all.py` | 85 | `quant1/paths.py` | 路径 |
+| `[x]` | `path_all.py` | 85 | `paths.py` | 路径（环境变量覆盖） |
 
 ---
 
@@ -175,14 +175,13 @@
 
 ## 当前进度
 
-- 已完成：**71 / 109 个文件**（另 2 个有意删除）
-- 行数：**29,882 / 36,158**（82.6%）
-- 测试：**1,377 个通过**（`-m 'not network'`），11 个网络测试跳过
+- 已完成：**76 / 109 个文件**（另 2 个有意删除）
+- 行数：**30,805 / 36,158**（85.2%）
+- 测试：**1,421 个通过**（`-m 'not network'`），11 个网络测试跳过
 - 对照测试：见 `tests/test_by_code_calc.py` / `test_dashboard.py` /
   `test_etf.py` / `test_zoo.py` / `test_pipeline.py` 的模块 docstring
   （每组都标了实测差异）
 - 新项目实际代码：78 个文件 / 35,000 行（含新增拆分与增强）
 - 下一步：脚本层（`weekly.py` 679、`vs_benchmark.py` 576、`ic_is_oos.py` 557、
-  `composite.py` 515、`sweep.py` 410、`value_filter.py` 318、`ic_screen.py` 314、
-  `backfill.py` 222、`export.py` 115、`clean.py` 89）/ Web 层（5 个文件 1,176 行）
-  / 顶层工具（`path_all.py` 85、`stock_code.py` 136）/ `cerebro.py` 剩余
+  `composite.py` 515、`sweep.py` 410、`value_filter.py` 318）/ Web 层（5 个文件
+  1,176 行）/ 顶层工具（`stock_code.py` 136）/ `cerebro.py` 剩余

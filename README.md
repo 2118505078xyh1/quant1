@@ -5,9 +5,9 @@
 
 | 指标 | 数值 |
 |---|---|
-| 迁移进度 | **71 / 109 个文件**（另 2 个有意删除），约 29,882 / 36,158 行（**82.6%**） |
-| 代码规模 | 78 个文件 / 35,000 行（不含测试；测试 30 个文件 / 15,800 行） |
-| 测试 | **1,377 passed** + 11 network（`pytest -m network` 单独跑） |
+| 迁移进度 | **76 / 109 个文件**（另 2 个有意删除），约 30,805 / 36,158 行（**85.2%**） |
+| 代码规模 | 81 个文件 / 36,000 行（不含测试；测试 31 个文件 / 16,200 行） |
+| 测试 | **1,421 passed** + 11 network（`pytest -m network` 单独跑） |
 | 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
 
 进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
@@ -58,7 +58,9 @@ quant1/
 │   ├── compact.py        裁剪 + VACUUM
 │   ├── price_fix.py      ETF 份额折算修复（159915 + 159943 教训）
 │   ├── pipeline.py       行情增量 / 大表重建 / 库重建
-│   └── finance_pipeline.py  财务增量 + 分区落盘
+│   ├── finance_pipeline.py  财务增量 + 分区落盘
+│   └── screen.py         选股粗筛（逐日滚动 + 确定性 tie-breaker）
+├── paths.py              唯一路径来源（环境变量可覆盖）
 ├── factors/
 │   ├── ops.py            19 个算子（逐位一致，无 numba）
 │   ├── alphas.py         101 个公式 alpha（公式体数据表）
@@ -280,6 +282,7 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | ETF 组合层 | 再平衡日 7 组列表相等；净值 maxdiff ≤ **2.7e-15**；走前净值 `equals` **True** |
 | 因子动物园 | 面板 7 个数组 `array_equal`；30 个候选因子 maxdiff **0**；4 组回测逐位一致 |
 | 数据管线 | `latest_dates` 2,392 只 / `latest_finance_dates` 2,378 只 / 缺列集合全一致 |
+| 选股粗筛 | `screen_sql`/`pe_predicate`/`rank_expr` 逐字一致；894/865/697 只列表相等且可复现 |
 
 ## 迁移中发现并修复的 bug
 
@@ -355,7 +358,7 @@ MIGRATION.md 里标 `[-]`：
 
 ```bash
 export PYTHONIOENCODING=utf-8      # Windows 控制台必须
-python -m pytest                    # 1,377 passed（默认跳过 network）
+python -m pytest                    # 1,421 passed（默认跳过 network）
 python -m pytest -m network         # 跑需要真实网络的测试
 python -m ruff check . && python -m black --check .
 ```
@@ -370,10 +373,9 @@ python -m ruff check . && python -m black --check .
 下一批（见 `MIGRATION.md`）：
 
 1. 脚本层（`weekly.py` 679 / `vs_benchmark.py` 576 / `ic_is_oos.py` 557 / `composite.py` 515
-   / `sweep.py` 410 / `value_filter.py` 318 / `ic_screen.py` 314 / `backfill.py` 222
-   / `export.py` 115 / `clean.py` 89）
+   / `sweep.py` 410 / `value_filter.py` 318）
 2. Web 层（`server.py` 445 / `tasks.py` 305 / `jobs.py` 198 / `payload.py` 166）
-3. 顶层工具（`path_all.py` 85 / `stock_code.py` 136）+ `backtest/cerebro.py` 剩余
+3. 顶层工具（`stock_code.py` 136）+ `backtest/cerebro.py` 剩余
 5. 脚本层（`zoo.py` 1597 / `etf.py` 1430 / `vs_benchmark.py` 576 …）
 6. Web（`server.py` 445 / `jobs.py` 198 / `tasks.py` 305）
 

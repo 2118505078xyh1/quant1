@@ -61,6 +61,9 @@ class CostProfile:
         sell: 卖出费率（含印花税）。
         min_commission: 单笔最低佣金（元）。**免五填 0**。
         slippage: 滑点率（单边，小数）。按成交价比例施加。
+        impact_coeff: 市场冲击系数（学 qlib 的 ``impact_cost``）。按
+            ``impact_coeff * (成交额 / 当日成交额) ** 2`` 施加额外交价。
+            **默认 0，即保持历史结果不变。** 详见 :meth:`impact`。
 
     Note:
         实测同一 A 股策略（年换手 23x）在「万三+最低5元」下年成本 2.53%、
@@ -73,12 +76,49 @@ class CostProfile:
     sell: float
     min_commission: float = 0.0
     slippage: float = 0.0
+    impact_coeff: float = 0.0
 
     def __post_init__(self) -> None:
-        for f in ("buy", "sell", "min_commission", "slippage"):
+        for f in ("buy", "sell", "min_commission", "slippage", "impact_coeff"):
             v = getattr(self, f)
             if v < 0:
                 raise ValueError(f"CostProfile.{f} 不能为负：{v}")
+
+    def impact(self, amount: float, day_turnover: float) -> float:
+        """算市场冲击成本率（学 qlib 的 ``impact_cost``）。
+
+        Args:
+            amount: 本笔成交金额（元）。
+            day_turnover: 该标的**当日总成交额**（元），即 ``volume * price``。
+
+        Returns:
+            float: 冲击成本率（小数）。``impact_coeff=0`` 或参数无效时返回 0。
+
+        Note:
+            **固定滑点是线性的，冲击成本是二次的** —— 这是关键区别：
+
+            * 固定滑点：买 1 万和买 1000 万，单位成本一样；
+            * 冲击成本：``coeff * (amount / day_turnover) ** 2``，
+              占当日成交额 10% 时成本是占 1% 时的 **100 倍**。
+
+            为什么必须用二次：流动性是有价格的。吃掉当日成交额的 1%
+            几乎不留痕迹，吃掉 30% 会把价格推走很远。线性模型
+            会系统性**高估高换手策略的容量** —— 这在实际下单时表现为
+            「回测能成交、实盘滑点吃掉全部收益」。
+
+            参考值：qlib 的 ``impact_cost`` 默认 **0.1**。但这个数依赖
+            标的流动性，小盘股应显著更高。**在没有实测标定前不要当真实
+            成本用** —— 它的价值是「按容量给出成本梯度」，用于回答
+            「这个策略能做多大」，而不是「精确成本是多少」。
+
+            ``day_turnover <= 0`` 返回 0 而不是 ``inf``：停牌/无成交时
+            本来就不该成交（由 :meth:`Exchange.volume_cap` 拦），
+            在这里返回 ``inf`` 会让上层算出一笔价格无穷大的成交。
+        """
+        if self.impact_coeff <= 0 or day_turnover <= 0 or amount <= 0:
+            return 0.0
+        participation = amount / day_turnover
+        return float(self.impact_coeff * participation * participation)
 
     def commission(self, amount: float, side: OrderSide) -> float:
         """算一笔成交的佣金。
@@ -97,6 +137,24 @@ class CostProfile:
         """
         rate = self.buy if side is OrderSide.BUY else self.sell
         return max(float(amount) * rate, self.min_commission)
+
+    def impact_cost(self, amount: float, volume: float, price: float) -> float:
+        """算一笔成交的冲击成本（元）。
+
+        Args:
+            amount: 成交金额（元）。
+            volume: 当日成交量（股）。
+            price: 成交价。
+
+        Returns:
+            float: 冲击成本（元）。``impact_coeff <= 0``、成交量/价格无效时返回 0。
+
+        Note:
+            与 :meth:`impact` 的区别：``impact`` 返回**成本率**（直接加进
+            滑点），本方法返回**金额**（用于 ``Trade.impact`` 归因）。
+            两者是同一模型的不同表达，**不要同时计入现金**。
+        """
+        return float(amount) * self.impact(amount, float(volume) * float(price))
 
 
 @dataclass(frozen=True)
@@ -152,7 +210,12 @@ class ExchangeRule:
 
 @dataclass(frozen=True)
 class Trade:
-    """一笔成交。"""
+    """一笔成交。
+
+    Attributes:
+        impact: 冲击成本（元）。**仅用于归因** —— 冲击已通过成交价体现，
+            ``amount`` 里已经包含它，不能再从现金里扣一次。默认 0。
+    """
 
     date: object
     code: str
@@ -161,10 +224,11 @@ class Trade:
     price: float
     amount: float
     commission: float
+    impact: float = 0.0
 
     @property
     def total_cost(self) -> float:
-        """含佣金的总现金流出（买入）。"""
+        """含佣金的总现金流出（买入）。冲击已含在 ``amount`` 中。"""
         return self.amount + self.commission
 
 

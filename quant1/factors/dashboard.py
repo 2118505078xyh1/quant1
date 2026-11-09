@@ -96,9 +96,9 @@ def available_columns(db_path: str | None = None) -> list[str]:
 
 def _default_db_path() -> str:
     """默认数据库路径（延迟导入，避免模块级循环依赖）。"""
-    from quant1.data.database import default_db_path
+    from quant1.data.database import database_path
 
-    return default_db_path()
+    return database_path(None)
 
 
 def load_cross_section(

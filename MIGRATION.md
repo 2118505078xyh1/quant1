@@ -130,7 +130,7 @@
 
 | 状态 | 旧文件 | 行数 | 新文件 | 说明 |
 |---|---|---|---|---|
-| `[ ]` | `factor_zoo.py` | 1597 | `scripts/zoo.py` | 因子动物园 |
+| `[x]` | `factor_zoo.py` 面板/回测 | 1597 | `factors/zoo.py` | 面板+分位回测+IC（逐位一致） |
 | `[ ]` | `ic_on_screen.py` | 314 | `scripts/ic_screen.py` | 粗筛 IC |
 | `[ ]` | `ic_is_oos.py` | 557 | `scripts/ic_is_oos.py` | IS/OOS |
 | `[x]` | `composite_on_screen.py` | 515 | `factors/composite_backtest.py` | 组合回测（并入合成层） |
@@ -140,7 +140,7 @@
 | `[ ]` | `value_filter_experiment.py` | 318 | `scripts/value_filter.py` | 价值过滤 |
 | `[ ]` | `backfill_gap.py` | 222 | `scripts/backfill.py` | 补缺 |
 | `[ ]` | `clean_outputs.py` | 89 | `scripts/clean.py` | 清理 |
-| `[ ]` | `etf_*.py` | 1430 | `scripts/etf.py` | ETF 系列（合并） |
+| `[x]` | `etf_*.py` | 1430 | `scripts/etf.py` | 6 个脚本合并（60 项对照全一致） |
 | `[ ]` | `export_strategy_library.py` | 115 | `scripts/export.py` | 导出 |
 
 ## 第九批：Web（`quant1/web/`）
@@ -175,11 +175,12 @@
 
 ## 当前进度
 
-- 已完成：**66 / 109 个文件**（另 2 个有意删除）
-- 行数：**25,601 / 36,158**（70.8%）
-- 测试：**1,166 个通过**（`-m 'not network'`），11 个网络测试跳过
-- 对照测试：见 `tests/test_by_code_calc.py` / `tests/test_dashboard.py` 的模块
-  docstring（每组都标了实测 maxdiff）
-- 新项目实际代码：74 个文件 / 30,600 行（含新增拆分与增强）
+- 已完成：**68 / 109 个文件**（另 2 个有意删除）
+- 行数：**28,136 / 36,158**（77.8%）
+- 测试：**1,317 个通过**（`-m 'not network'`），11 个网络测试跳过
+- 对照测试：见 `tests/test_by_code_calc.py` / `test_dashboard.py` /
+  `test_etf.py` / `test_zoo.py` 的模块 docstring（每组都标了实测差异）
+- 新项目实际代码：76 个文件 / 33,000 行（含新增拆分与增强）
 - 下一步：`data/update_all.py` 835 / `update_finance.py` 795 / `stock_screen.py` 441
-  / 脚本层（`zoo.py` 1597、`etf.py` 1430、`vs_benchmark.py` 576 等）/ Web 层
+  / 脚本层（`vs_benchmark.py` 576、`ic_is_oos.py` 557、`weekly.py` 679、
+  `sweep.py` 410、`value_filter.py` 318 等）/ Web 层（5 个文件 1,176 行）

@@ -223,22 +223,45 @@ _group_rolling_mean = rolling_mean_by_code
 _group_rolling_mean_multi = rolling_mean_multi
 
 
-def scatter_groupby_rolling(result: pd.Series) -> np.ndarray:
+def scatter_groupby_rolling(result: pd.Series, n_rows: int | None = None) -> np.ndarray:
     """把 ``groupby().rolling()`` 的多层索引结果摊回「与输入同序」的数组。
 
     Args:
         result: ``groupby(..., sort=False).rolling(...)`` 的返回值，
             索引为 ``(group_key, 原始位置)``。
+        n_rows: 原始行数。``None`` 时用 ``len(result)``。
 
     Returns:
-        np.ndarray: 与输入等长的 float 数组，缺失处为 NaN。
+        np.ndarray: 长度 ``n_rows`` 的 float 数组，缺失处为 NaN。
+
+    Raises:
+        ValueError: 位置索引越界（``result`` 不是整数位置索引）。
 
     Note:
         **不能用 ``result.to_numpy().reshape(-1, n)``** —— 组内长度不等，
         只有取回位置层才能正确摊平。
+
+        **``n_rows`` 必须显式传，或保证 ``len(result) == n_rows``。**
+        部分 pandas 操作（``xs`` 取二维切片、``unstack`` 后的列选择）
+        会让位置层的类型变成 **object 或 float** —— 那时 ``out[pos]``
+        会抛 ``IndexError: arrays used as indices must be of integer (or
+        boolean) type``，而报错信息完全看不出问题在索引类型上。
+
+        实测踩过：``groupby().rolling().corr().xs("y", level=-1)["x"]``
+        的位置层是 object 数组（内容仍是整数），直接索引就崩。
     """
-    out = np.full(len(result), np.nan)
     pos = result.index.get_level_values(-1).to_numpy()
+    # 位置层可能是 object/float，先转成整数索引。
+    try:
+        pos = pos.astype(np.intp, copy=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"scatter_groupby_rolling 需要整数位置索引，收到 dtype={pos.dtype}") from exc
+    size = n_rows if n_rows is not None else len(result)
+    if size == 0:
+        return np.empty(0, dtype=float)
+    if pos.size and (pos.min() < 0 or pos.max() >= size):
+        raise ValueError(f"位置索引越界：{pos.min()}..{pos.max()} 超出 0..{size - 1}（n_rows={size}）")
+    out = np.full(size, np.nan)
     out[pos] = result.to_numpy(dtype=float)
     return out
 

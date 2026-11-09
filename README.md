@@ -5,9 +5,9 @@
 
 | 指标 | 数值 |
 |---|---|
-| 迁移进度 | **66 / 109 个文件**（另 2 个有意删除），约 25,601 / 36,158 行（**70.8%**） |
-| 代码规模 | 74 个文件 / 30,600 行（不含测试；测试 27 个文件 / 14,300 行） |
-| 测试 | **1,166 passed** + 11 network（`pytest -m network` 单独跑） |
+| 迁移进度 | **68 / 109 个文件**（另 2 个有意删除），约 28,136 / 36,158 行（**77.8%**） |
+| 代码规模 | 76 个文件 / 33,000 行（不含测试；测试 29 个文件 / 15,400 行） |
+| 测试 | **1,317 passed** + 11 network（`pytest -m network` 单独跑） |
 | 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
 
 进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
@@ -74,7 +74,8 @@ quant1/
 │   ├── calc.py           8 基础因子 + 26 zoo 因子
 │   ├── dashboard_specs.py  元数据/规格（取数前就能查依赖）
 │   ├── dashboard.py      取数 → 造列 → IC → 相关矩阵
-│   └── composite_backtest.py  合成打分 + 走前选择
+│   ├── composite_backtest.py  合成打分 + 走前选择
+│   └── zoo.py            全市场面板 + 分位回测 + 等权基准
 ├── engine/
 │   ├── exchange.py       撮合（涨跌停/停牌/成交量上限/滑点/整手/拒绝原因）
 │   ├── sizing.py         仓位（lot_sizes_equal / lot_sizes_for_budget）
@@ -274,6 +275,8 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 8 基础因子 + 26 zoo | **34/34 maxdiff 0.000e+00**（3 组周期） |
 | 因子看板 | 真实库 40,548 行：造列 18 因子、IC 18×4 统计量 maxdiff **0** |
 | 多因子合成 / 走前 | 合成打分 maxdiff **0**；净值相对差 **5.9e-08**（float32 上限） |
+| ETF 组合层 | 再平衡日 7 组列表相等；净值 maxdiff ≤ **2.7e-15**；走前净值 `equals` **True** |
+| 因子动物园 | 面板 7 个数组 `array_equal`；30 个候选因子 maxdiff **0**；4 组回测逐位一致 |
 
 ## 迁移中发现并修复的 bug
 
@@ -310,6 +313,9 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 27 | alpha 与 builtin 的 `required` 是空元组 | 依赖体检把全部 119 个因子报成「依赖齐全」，实际缺列时一行算不出来 |
 | 28 | `_score_frame` 在已排序结果上再 `sort_values` | 快速排序不稳定，打乱并列行序 → 净值差 1.19e-07 且随调仓累积 |
 | 29 | `lot_sizes_for_budget` 用「扣掉已分配后的余额」分配 | 与旧项目的「每轮重新分整笔」不同：某只 3200 股变 3100 |
+| 30 | `detect_splits` 只用「比值落在整数比上」判折算 | **123 只标的 259 处漏修**，22 只累计收益差 >20pp（`159300` 虚高 317.8pp） |
+| 31 | `cagr` 用 `nav[-1] - 1.0` 而不是 `nav[-1]/nav[0]` | 起点非 1.0 时错得离谱：513100 收盘价序列 **61.75% vs 15.56%**（差 46.2pp） |
+| 32 | `scatter_groupby_rolling` 位置层是 object 数组时直接索引 | `IndexError: arrays used as indices must be of integer type`，看不出是索引类型问题 |
 
 ## 为什么不迁移两个文件
 
@@ -345,7 +351,7 @@ MIGRATION.md 里标 `[-]`：
 
 ```bash
 export PYTHONIOENCODING=utf-8      # Windows 控制台必须
-python -m pytest                    # 1,166 passed（默认跳过 network）
+python -m pytest                    # 1,317 passed（默认跳过 network）
 python -m pytest -m network         # 跑需要真实网络的测试
 python -m ruff check . && python -m black --check .
 ```
@@ -361,9 +367,9 @@ python -m ruff check . && python -m black --check .
 
 1. 数据维护剩余（`update_all.py` 835 / `update_finance.py` 795 / `rebuild_database.py` 116）
 2. `factors/stock_screen.py`（441）
-3. 脚本层（`zoo.py` 1597 / `etf.py` 1430 / `vs_benchmark.py` 576 / `ic_is_oos.py` 557
-   / `composite.py` 515 / `weekly.py` 679 / `sweep.py` 410 / `value_filter.py` 318
-   / `backfill.py` 222 / `ic_screen.py` 314 / `export.py` 115 / `clean.py` 89）
+3. 脚本层（`vs_benchmark.py` 576 / `ic_is_oos.py` 557 / `weekly.py` 679 / `sweep.py` 410
+   / `value_filter.py` 318 / `backfill.py` 222 / `ic_screen.py` 314 / `composite.py` 515
+   / `export.py` 115 / `clean.py` 89）
 4. Web 层（`server.py` 445 / `tasks.py` 305 / `jobs.py` 198 / `payload.py` 166）
 5. 顶层工具（`path_all.py` 85 / `stock_code.py` 136）+ `backtest/cerebro.py` 剩余
 5. 脚本层（`zoo.py` 1597 / `etf.py` 1430 / `vs_benchmark.py` 576 …）

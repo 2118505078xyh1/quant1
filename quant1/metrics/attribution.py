@@ -96,16 +96,27 @@ def cagr(nav: pd.Series) -> float:
     Note:
         **年数按实际日历天数算，不按净值点数。** 少交易日的一年
         （如 2015 年熔断）不该被当成完整一年，否则年化会虚高。
+
+        **总收益用 ``nav[-1] / nav[0]``，不是 ``nav[-1] - 1.0``。**
+        后者隐含假设「净值起点恰好是 1.0」，而这是**调用方不一定满足**的
+        约定：把一段价格直接归一化后的大多满足，但把「某只 ETF 的收盘价」
+        或「已归一化净值再截一段」传进来就不满足。
+
+        实测反例：``513100`` 2021-11-08~2026-11-06 的收盘价序列首值 0.660、
+        末值 1.359 —— 两种算法给出 **61.75% vs 15.56%**，差 46.2pp。
+        比值形式对任何起点都正确。
+
+        起点 <= 0 时返回 ``nan`` 而不是硬算 —— 负净值取分数次幂是复数。
     """
-    if len(nav) < 2:
+    if nav is None or len(nav) < 2:
         return float("nan")
     years = (nav.index[-1] - nav.index[0]).days / 365.25
     if years <= 0:
         return float("nan")
-    total = float(nav.iloc[-1]) - 1.0
-    if total <= -1.0:
-        return -1.0
-    return float((1.0 + total) ** (1.0 / years) - 1.0)
+    first = float(nav.iloc[0])
+    if first <= 0:
+        return float("nan")
+    return float((float(nav.iloc[-1]) / first) ** (1.0 / years) - 1.0)
 
 
 def _annualized_sharpe(daily: np.ndarray, risk_free_annual: float = 0.03) -> float:

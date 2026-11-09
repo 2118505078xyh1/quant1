@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from quant1.config import TRADING_DAYS_PER_YEAR
+
 if TYPE_CHECKING:  # pragma: no cover
     import pandas as pd
 
@@ -155,7 +157,7 @@ class VolTarget(TopN):
         sd = float(port.std(ddof=1))
         if not math.isfinite(sd) or sd <= 1e-12:
             return None
-        return sd * math.sqrt(252.0)
+        return sd * math.sqrt(TRADING_DAYS_PER_YEAR)
 
     def weights(self, scores, date, history=None) -> dict[str, float]:
         """按波动率目标调整总仓位。"""

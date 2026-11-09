@@ -260,21 +260,36 @@ ALPHA_REQUIRED_COLUMNS: tuple[str, ...] = (
 )
 
 
-def builtin_required(formula: str) -> tuple[str, ...]:
-    """从 builtin 因子的公式文本推断它依赖哪些原始列。
+def builtin_required(formula: str, name: str | None = None) -> tuple[str, ...]:
+    """推断 builtin 因子依赖哪些原始列。
 
     Args:
-        formula: 公式体。
+        formula: 公式体（兜底扫描用）。
+        name: 因子名。给出时优先读取表达式树的 :attr:`Expression.dependencies`。
 
     Returns:
-        tuple[str, ...]: 依赖的原始列名（按 :data:`_BUILTIN_COLUMN_TOKENS` 顺序）。
+        tuple[str, ...]: 依赖的原始列名（按字母序）。
 
     Note:
-        **``close`` 会匹配到 ``hfq_close`` 里**，所以先查 ``hfq_*`` 再查裸名，
-        且同一个词根只算一次 —— 否则每个用 ``hfq_close`` 的因子都会被额外
-        报成依赖 ``close``，而 ``missing_metadata_dependencies`` 会对一个
+        **优先走表达式树，字符串扫描只做兜底。** 公式文本扫描会漏掉
+        ``Field("SomeNewColumn")`` 这类新列，也会把说明文字里的词误判成依赖；
+        表达式树是编译期信息，改公式时自动同步。
+
+        ``close`` 会匹配到 ``hfq_close`` 里，所以兜底扫描先查 ``hfq_*`` 再查
+        裸名，且同一个词根只算一次 —— 否则每个用 ``hfq_close`` 的因子都会被
+        额外报成依赖 ``close``，而 ``missing_metadata_dependencies`` 会对一个
         其实不存在的缺失反复告警。
     """
+    if name is not None:
+        try:
+            from quant1.factors import library as lib
+
+            deps = tuple(sorted(str(d) for d in lib.get(name).dependencies))
+        except Exception:  # noqa: BLE001 - 依赖推断失败时退回公式扫描
+            deps = ()
+        if deps:
+            return deps
+
     found: list[str] = []
     remaining = formula
     for token in _BUILTIN_COLUMN_TOKENS:
@@ -301,9 +316,8 @@ def _builtin_defs() -> list[FactorDef]:
                 direction=direction if direction in (-1, 0, 1) else 0,
                 describe=_describe(name),
                 source="builtin",
-                # 依赖列从公式文本推断 —— 公式里就写着 ``hfq_close`` 等列名，
-                # 再抄一张表必然分叉。
-                required=builtin_required(_describe(name)),
+                # 依赖列优先从表达式树读取，公式文本扫描兜底 —— 改公式时自动同步。
+                required=builtin_required(_describe(name), name=name),
             )
         )
     return out

@@ -14,8 +14,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # pragma: no cover
     import pandas as pd
 
-#: 年化换算的交易日数。
-TRADING_DAYS = 252
+from quant1.config import TRADING_DAYS_PER_YEAR
+
+#: 年化换算的交易日数。**统一 244**，与 :mod:`quant1.metrics.performance` 一致。
+TRADING_DAYS = TRADING_DAYS_PER_YEAR
 #: 默认无风险利率（年化）。中国 10 年国债约 2%。
 DEFAULT_RF = 0.02
 
@@ -125,7 +127,7 @@ class Evaluator:
     Note:
         **输入必须是日频净值。** 若给的是「每期一个点」的净值，
         先调用 :meth:`from_periods` 或自己补成日频 —— 否则夏普会被
-        ``sqrt(252)`` 放大数十倍。
+        ``sqrt(244)`` 放大数十倍。
     """
 
     def __init__(self, rf: float = DEFAULT_RF, days_per_year: int = TRADING_DAYS) -> None:

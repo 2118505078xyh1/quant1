@@ -236,7 +236,7 @@ class TestResultAccessors:
         frame = _frame(10)
         result = timing.run_timing(frame, _signal(frame, 0))
         assert result.trades_frame().empty
-        assert list(result.trades_frame().columns) == ["date", "side", "price", "shares", "commission", "cash_after"]
+        assert list(result.trades_frame().columns) == ["date", "side", "price", "shares", "commission", "cash_after", "impact"]
 
     def test_to_dict(self):
         frame = _frame(20)

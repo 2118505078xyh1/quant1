@@ -56,6 +56,7 @@ import numpy as np
 import pandas as pd
 
 from quant1.backtest.price_basis import PRICE_ROUND_NDIGITS
+from quant1.config import DAYS_PER_YEAR, TRADING_DAYS_PER_YEAR
 from quant1.factors.groups import build_limit_masks
 
 logger = logging.getLogger(__name__)
@@ -78,10 +79,8 @@ SIDES: dict[str, str] = {"top": "做多最高分位", "mid": "做多中间分位
 #: ``mid`` 方向排除的两端比例（``0.2`` 表示保留 ``0.2 ~ 0.8``）。
 MID_EXCLUDE_TAIL = 0.2
 
-#: 年化用的天数基数（与 :mod:`quant1.metrics.performance` 的 252 一致）。
-TRADING_DAYS_PER_YEAR = 252
-#: 自然日年数基数（含闰年修正）。
-DAYS_PER_YEAR = 365.25
+#: 年化用的天数基数。统一来自 :mod:`quant1.config`（244，与绩效模块一致）。
+#: 自然日年数基数（含闰年修正）同样来自 config。
 
 #: 默认区间与资金。
 DEFAULT_START = "2018-01-01"
@@ -491,7 +490,7 @@ def summarize(
         SchemeResult: 填好指标的结果。
 
     Note:
-        **夏普按年化收益 / 年化波动算，不是「日均收益 / 日波动 × sqrt(252)」。**
+        **夏普按年化收益 / 年化波动算，不是「日均收益 / 日波动 × sqrt(244)」。**
         两者在波动有自相关时不等价。旧项目这里用前者，保持口径一致。
 
         换手率的分母用**平均净值**而不是初始资金 —— 净值翻倍后，同样金额的

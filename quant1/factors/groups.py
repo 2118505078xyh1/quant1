@@ -64,6 +64,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from quant1.config import TRADING_DAYS_PER_YEAR
 from quant1.core.types import CostProfile, ExchangeRule
 
 logger = logging.getLogger(__name__)
@@ -75,8 +76,7 @@ LIMIT_GROWTH = 0.20
 #: 容差：交易所的涨停价按昨收四舍五入到分，实际涨幅常是 9.96%~10.04%。
 LIMIT_TOLERANCE = 0.005
 
-#: 年化交易日数。
-TRADING_DAYS_PER_YEAR = 244
+#: 年化交易日数。统一来自 :mod:`quant1.config`。
 
 #: 一手股数（A 股统一 100）。
 LOT_SIZE = 100

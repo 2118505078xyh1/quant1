@@ -43,6 +43,8 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 
+from quant1.config import TRADING_DAYS_PER_YEAR
+
 logger = logging.getLogger(__name__)
 
 #: 样本内默认区间。
@@ -58,8 +60,8 @@ DEFAULT_STEP = 1
 MIN_MEDIAN_CROSS_SECTION = 100
 #: CAPM 回归的最少样本数。
 MIN_CAPM_SAMPLES = 30
-#: 年化因子（日频）。
-PERIODS_PER_YEAR = 244.0
+#: 年化因子（日频）。统一来自 :mod:`quant1.config`。
+PERIODS_PER_YEAR = float(TRADING_DAYS_PER_YEAR)
 
 #: IS/OOS 表里要对比的列：``(列名, 中文标签)``。
 IS_OOS_COMPARE_COLUMNS: tuple[tuple[str, str], ...] = (

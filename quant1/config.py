@@ -32,6 +32,7 @@ from typing import NamedTuple
 
 __all__ = [
     "COMM_PROFILES",
+    "DAYS_PER_YEAR",
     "DEFAULT_BUY_COMM",
     "DEFAULT_CHART_PARAMS",
     "DEFAULT_INITIAL_CASH",
@@ -40,10 +41,18 @@ __all__ = [
     "MAIN_INDICATOR_NAMES",
     "MIN_COMMISSION",
     "SUB_INDICATOR_NAMES",
+    "TRADING_DAYS_PER_YEAR",
     "commission",
     "get_comm_profile",
     "list_comm_profiles",
 ]
+
+#: 年化用的交易日数。**全项目必须唯一** —— 旧项目 252/243/244 并存，
+#: 同一个策略换个入口夏普就变 1.6%，且很难归因。
+TRADING_DAYS_PER_YEAR = 244
+
+#: 自然日年数基数（含闰年修正）。
+DAYS_PER_YEAR = 365.25
 
 #: 图表/指标计算所需的周期参数（嵌套写法，兼容旧调用方）。
 DEFAULT_CHART_PARAMS: dict[str, object] = {

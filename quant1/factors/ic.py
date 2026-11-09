@@ -42,6 +42,8 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from quant1.config import TRADING_DAYS_PER_YEAR
+
 logger = logging.getLogger(__name__)
 
 #: 基本面因子的**筛选门槛**：超出的股票不参与该因子的 IC 计算。
@@ -671,7 +673,7 @@ def tradability_table(
     # 重采样到「每 freq 个交易日一期」，所以一年有 244/freq 期。
     # 注意频率是**按交易日**算的，不是按重采样后的行数 —— 后者会被
     # 「某些期没有有效值」影响，把年化成本算小。
-    periods_per_year = 244.0 / max(int(freq), 1)
+    periods_per_year = float(TRADING_DAYS_PER_YEAR) / max(int(freq), 1)
     rows: list[dict] = []
     for key in factor_cols:
         if key not in work.columns:

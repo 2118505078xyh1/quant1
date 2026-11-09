@@ -51,6 +51,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from quant1.config import TRADING_DAYS_PER_YEAR
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -172,7 +174,7 @@ def _segment_cagr(nav: pd.Series) -> float:
     """
     if len(nav) < 2:
         return float("nan")
-    return float((nav.iloc[-1] / nav.iloc[0]) ** (244.0 / max(len(nav) - 1, 1)) - 1.0)
+    return float((nav.iloc[-1] / nav.iloc[0]) ** (TRADING_DAYS_PER_YEAR / max(len(nav) - 1, 1)) - 1.0)
 
 
 def check_subperiod_split(curves: dict[Any, pd.Series], split: str, metric: str = "cagr") -> dict[str, Any]:

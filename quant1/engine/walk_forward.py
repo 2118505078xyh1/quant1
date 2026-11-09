@@ -36,7 +36,7 @@ class BacktestResult:
     """回测结果。
 
     Args:
-        nav: 净值序列（index=调仓日）。
+        nav: 组合权益序列（现金 + 持仓市值，index=调仓日）。
         daily_nav: 日频净值（用持仓漂移推算，用于与日频基准比较）。
         trades: 全部成交。
         rebalances: 每次调仓的明细（DataFrame）。
@@ -280,6 +280,17 @@ class WalkForwardEngine:
                     reject_stats[reason.value] = reject_stats.get(reason.value, 0) + 1
             affordable_hist.append(hold_result.n_affordable)
 
+            # ---- 4.5 组合权益 = 现金 + 持仓市值（收盘价）----
+            # 旧实现把 ``cash`` 当净值写进 ``nav``：建仓后现金≈0，nav 看起来
+            # 像「净值归零」。这里必须按调仓日收盘价重新估值。
+            equity = cash
+            for code, sh in holdings.items():
+                p = px_hfq_close.at[d, code] if d in px_hfq_close.index and code in px_hfq_close.columns else float("nan")
+                if pd.isna(p):
+                    p = px_close.at[d, code] if d in px_close.index and code in px_close.columns else float("nan")
+                if pd.notna(p):
+                    equity += sh * float(p)
+
             rows.append(
                 {
                     "date": d,
@@ -289,6 +300,7 @@ class WalkForwardEngine:
                     "n_bought": hold_result.n_bought,
                     "n_affordable": hold_result.n_affordable,
                     "cash": cash,
+                    "equity": equity,
                 }
             )
 
@@ -310,7 +322,7 @@ class WalkForwardEngine:
             raise ValueError("没有任何有效调仓期 —— 检查 warmup / 数据覆盖 / 打分函数")
 
         reb = pd.DataFrame(rows)
-        nav = pd.Series([r["cash"] for r in rows], index=pd.DatetimeIndex([r["date"] for r in rows]))
+        nav = pd.Series([r["equity"] for r in rows], index=pd.DatetimeIndex([r["date"] for r in rows]))
         daily = pd.Series(daily_levels).sort_index()
         if not daily.empty:
             daily = daily / daily.iloc[0] * initial_cash

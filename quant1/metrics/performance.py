@@ -45,11 +45,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from quant1.config import TRADING_DAYS_PER_YEAR
+
 logger = logging.getLogger(__name__)
 
 #: 年化用的交易日数。**必须全局一致** —— 旧项目三处分别写 252/243/244，
 #: 导致「年度夏普」与「总夏普」系统性偏移且无法归因。
-TRADING_DAYS_PER_YEAR = 244
+#: 统一从 :mod:`quant1.config` 导入，本模块保留同名别名以兼容旧调用方。
 
 #: 分母相对阈值。真实日波动率在 1e-2 量级，1e-6 只会在「波动比常态小
 #: 四个数量级」时才触发 —— 那是数据错误，不是低波动策略。

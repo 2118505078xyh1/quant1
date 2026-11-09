@@ -169,6 +169,26 @@ class Expression(abc.ABC):
         """取绝对值。"""
         return Abs(self)
 
+    def __pow__(self, other: object) -> Expression:
+        """幂运算（``expr ** 2``）。"""
+        return self._bin(other, lambda a, b: a**b, "**")
+
+    def __rpow__(self, other: object) -> Expression:
+        """反向幂运算（``2 ** expr``）。"""
+        return _as_expr(other)._bin(self, lambda a, b: a**b, "**")
+
+    def __and__(self, other: object) -> Expression:
+        """逻辑与（布尔表达式用）。"""
+        return self._bin(other, lambda a, b: a & b, "&")
+
+    def __or__(self, other: object) -> Expression:
+        """逻辑或（布尔表达式用）。"""
+        return self._bin(other, lambda a, b: a | b, "|")
+
+    def __invert__(self) -> Expression:
+        """逻辑非（布尔表达式用）。"""
+        return _UnaryOp(self, lambda s: ~s, "~")
+
     def __repr__(self) -> str:
         """人类可读表示 —— 可直接当因子名用。"""
         return f"<{type(self).__name__}>"
@@ -435,10 +455,6 @@ class Where(Expression):
         """合并三个子树的依赖。"""
         return tuple(dict.fromkeys([*self.cond.dependencies, *self.a.dependencies, *self.b.dependencies]))
 
-    # ===========================================================================
-    # 时序算子（按 code 分组 —— 这是防未来函数的关键）
-    # ===========================================================================
-
     def __repr__(self) -> str:
         """人类可读表示。"""
         return f"Where({self.cond!r}, {self.a!r}, {self.b!r})"
@@ -446,6 +462,46 @@ class Where(Expression):
     def to_string(self) -> str:
         """可读公式。"""
         return f"where({self.cond.to_string()}, {self.a.to_string()}, {self.b.to_string()})"
+
+
+def _grouped_frame(view: pd.DataFrame, columns: dict[str, pd.Series]) -> pd.DataFrame:
+    """构造按 ``(code, date)`` 排序的帧，并保留原始行号 ``_pos``。
+
+    Args:
+        view: 原始长表。
+        columns: 需要一起排序的列，如 ``{"v": values}``。
+
+    Returns:
+        pd.DataFrame: 含 ``_pos`` / ``code`` / ``date`` 及给定列的帧。
+
+    Note:
+        **这是时序算子的正确性关键。** ``DataView`` 的行顺序是 date-major，
+        而 rolling 要求每个 code 内部按时间递增。排序后必须用 ``_pos``
+        还原，否则结果会按位置错配到别的股票/日期上 —— 而且不会报错。
+    """
+    import numpy as np
+    import pandas as pd
+
+    if "code" not in view.columns:
+        raise KeyError("时序算子需要 view 含 'code' 列")
+    data: dict[str, object] = {
+        "_pos": np.arange(len(view)),
+        "code": view["code"].to_numpy(),
+        "date": view["date"].to_numpy(),
+    }
+    for name, values in columns.items():
+        data[name] = values.to_numpy()
+    return pd.DataFrame(data).sort_values(["code", "date"], kind="stable")
+
+
+def _restore_series(values: pd.Series, frame: pd.DataFrame, view: pd.DataFrame) -> pd.Series:
+    """把排序后的滚动结果还原到 ``view`` 的原始行序。"""
+    import pandas as pd
+
+    aligned = values.copy()
+    aligned.index = frame["_pos"].to_numpy()
+    aligned = aligned.sort_index()
+    return pd.Series(aligned.to_numpy(), index=view.index)
 
 
 class _TimeSeriesOp(Expression):
@@ -491,17 +547,24 @@ class _TimeSeriesOp(Expression):
         """窗口长度计入回看。"""
         return max(self.child.lookback, self.window)
 
-    def _grouped(self, view: pd.DataFrame) -> pd.core.groupby.SeriesGroupBy:
-        """按 code 分组，并要求按 date 有序。"""
-        import pandas as pd
-
-        if "code" not in view.columns:
-            raise KeyError("时序算子需要 view 含 'code' 列")
+    def _grouped(self, view: pd.DataFrame) -> pd.DataFrame:
+        """按 code/date 排序，并保留原始行号 ``_pos``。"""
         vals = self.child.evaluate(view)
-        frame = pd.DataFrame({"code": view["code"].to_numpy(), "date": view["date"].to_numpy(), "v": vals.to_numpy()})
-        # 排序保证 rolling 的时间顺序正确 —— 不打乱原索引，最后用位置还原。
-        frame = frame.sort_values(["code", "date"], kind="stable")
-        return frame
+        return _grouped_frame(view, {"v": vals})
+
+    def _apply(self, view: pd.DataFrame, func: Callable[[pd.Series], pd.Series]) -> pd.Series:
+        """分组滚动后**还原原始行序**。
+
+        Args:
+            view: 原始长表。
+            func: 对每个 code 的序列做滚动运算的函数。
+
+        Returns:
+            pd.Series: 与 ``view`` 同索引的结果。
+        """
+        frame = self._grouped(view)
+        out = frame.groupby("code", sort=False)["v"].transform(func)
+        return _restore_series(out, frame, view)
 
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
         """子类实现。"""
@@ -509,83 +572,361 @@ class _TimeSeriesOp(Expression):
 
 
 class Mean(_TimeSeriesOp):
-    """Mean 算子。"""
+    """滚动均值（按 code 分组，只用过去窗口）。"""
 
     op_name = "mean"
 
-    """滚动均值。"""
-
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
         """按 code 分组求滚动均值。"""
-        import pandas as pd
-
-        f = self._grouped(view)
-        out = f.groupby("code", sort=False)["v"].transform(lambda s: s.rolling(self.window, min_periods=self.min_periods).mean())
-        return pd.Series(out.to_numpy(), index=view.index)
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).mean())
 
 
 class Std(_TimeSeriesOp):
-    """Std 算子。"""
+    """滚动标准差（样本标准差，``ddof=1``）。"""
 
     op_name = "std"
 
-    """滚动标准差（样本标准差，``ddof=1``）。"""
-
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
         """按 code 分组求滚动标准差。"""
-        import pandas as pd
-
-        f = self._grouped(view)
-        out = f.groupby("code", sort=False)["v"].transform(lambda s: s.rolling(self.window, min_periods=self.min_periods).std(ddof=1))
-        return pd.Series(out.to_numpy(), index=view.index)
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).std(ddof=1))
 
 
 class Max(_TimeSeriesOp):
-    """Max 算子。"""
+    """滚动最大值。"""
 
     op_name = "max"
 
-    """滚动最大值。"""
-
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
         """按 code 分组求滚动最大。"""
-        import pandas as pd
-
-        f = self._grouped(view)
-        out = f.groupby("code", sort=False)["v"].transform(lambda s: s.rolling(self.window, min_periods=self.min_periods).max())
-        return pd.Series(out.to_numpy(), index=view.index)
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).max())
 
 
 class Min(_TimeSeriesOp):
-    """Min 算子。"""
+    """滚动最小值。"""
 
     op_name = "min"
 
-    """滚动最小值。"""
-
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
         """按 code 分组求滚动最小。"""
-        import pandas as pd
-
-        f = self._grouped(view)
-        out = f.groupby("code", sort=False)["v"].transform(lambda s: s.rolling(self.window, min_periods=self.min_periods).min())
-        return pd.Series(out.to_numpy(), index=view.index)
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).min())
 
 
 class Sum(_TimeSeriesOp):
-    """Sum 算子。"""
+    """滚动求和。"""
 
     op_name = "sum"
 
-    """滚动求和。"""
-
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
         """按 code 分组求滚动和。"""
-        import pandas as pd
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).sum())
 
-        f = self._grouped(view)
-        out = f.groupby("code", sort=False)["v"].transform(lambda s: s.rolling(self.window, min_periods=self.min_periods).sum())
-        return pd.Series(out.to_numpy(), index=view.index)
+
+def _finite(values):
+    """把窗口转成 float 数组，并把 inf 当缺失（与 IC 引擎口径一致）。"""
+    import numpy as np
+
+    x = np.asarray(values, dtype=float)
+    return np.where(np.isfinite(x), x, np.nan)
+
+
+def _weighted_mean(values) -> float:
+    """线性加权均值（权重 1,2,...,n，只用有效值）。"""
+    import numpy as np
+
+    x = _finite(values)
+    mask = np.isfinite(x)
+    if not mask.any():
+        return float("nan")
+    w = np.arange(1, len(x) + 1, dtype=float)[mask]
+    return float(np.sum(w * x[mask]) / np.sum(w))
+
+
+def _mad_window(values) -> float:
+    """窗口内 MAD：``median(|x - median(x)|)``。"""
+    import numpy as np
+
+    x = _finite(values)
+    x = x[np.isfinite(x)]
+    if x.size == 0:
+        return float("nan")
+    return float(np.median(np.abs(x - np.median(x))))
+
+
+def _ols_window(values) -> tuple[float, float, float]:
+    """窗口 OLS（x=0..n-1），返回 ``(slope, r2, residual_last)``。"""
+    import numpy as np
+
+    y = _finite(values)
+    mask = np.isfinite(y)
+    if int(mask.sum()) < 2:
+        return (float("nan"), float("nan"), float("nan"))
+    t = np.arange(len(y), dtype=float)[mask]
+    yy = y[mask]
+    if float(np.ptp(t)) <= 0:
+        return (float("nan"), float("nan"), float("nan"))
+    slope, intercept = np.polyfit(t, yy, 1)
+    pred = slope * t + intercept
+    ss_res = float(np.sum((yy - pred) ** 2))
+    ss_tot = float(np.sum((yy - yy.mean()) ** 2))
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 1e-18 else float("nan")
+    resi = float(yy[-1] - (slope * t[-1] + intercept))
+    return (float(slope), float(r2), resi)
+
+
+def _slope_window(values) -> float:
+    """窗口 OLS 斜率。"""
+    return _ols_window(values)[0]
+
+
+def _rsquare_window(values) -> float:
+    """窗口 OLS R²。"""
+    return _ols_window(values)[1]
+
+
+def _resi_window(values) -> float:
+    """窗口 OLS 最后一点的残差。"""
+    return _ols_window(values)[2]
+
+
+def _argmax_1based(values) -> float:
+    """窗口最大值的位置（1=窗口最早，n=窗口最新）。"""
+    import numpy as np
+
+    x = _finite(values)
+    if not np.isfinite(x).any():
+        return float("nan")
+    return float(np.nanargmax(x) + 1)
+
+
+def _argmin_1based(values) -> float:
+    """窗口最小值的位置（1=窗口最早，n=窗口最新）。"""
+    import numpy as np
+
+    x = _finite(values)
+    if not np.isfinite(x).any():
+        return float("nan")
+    return float(np.nanargmin(x) + 1)
+
+
+class Var(_TimeSeriesOp):
+    """滚动方差（样本方差，``ddof=1``）。"""
+
+    op_name = "var"
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动方差。"""
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).var(ddof=1))
+
+
+class Skew(_TimeSeriesOp):
+    """滚动偏度（pandas 无偏估计；有效值少于 3 个时为 NaN）。"""
+
+    op_name = "skew"
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动偏度。"""
+        mp = max(3, self.min_periods)
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=mp).skew())
+
+
+class Kurt(_TimeSeriesOp):
+    """滚动峰度（超额峰度；有效值少于 4 个时为 NaN）。"""
+
+    op_name = "kurt"
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动峰度。"""
+        mp = max(4, self.min_periods)
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=mp).kurt())
+
+
+class Quantile(_TimeSeriesOp):
+    """滚动分位数（``q=0.5`` 即中位数）。
+
+    Args:
+        child: 子表达式。
+        window: 窗口长度。
+        q: 分位点，``0 <= q <= 1``。
+        min_periods: 最少有效观测。
+    """
+
+    op_name = "quantile"
+
+    def __init__(self, child: Expression, window: int, q: float = 0.5, min_periods: int | None = None) -> None:
+        """保存分位点与窗口。"""
+        super().__init__(child, window, min_periods)
+        if not 0.0 <= float(q) <= 1.0:
+            raise ValueError(f"q 必须在 [0, 1]：{q}")
+        self.q = float(q)
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动分位数。"""
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).quantile(self.q))
+
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"Quantile({self.child!r}, {self.window}, q={self.q:g})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"quantile({self.child.to_string()}, {self.window}, {self.q:g})"
+
+
+class Med(_TimeSeriesOp):
+    """滚动中位数。"""
+
+    op_name = "med"
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动中位数。"""
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).median())
+
+
+class Mad(_TimeSeriesOp):
+    """滚动 MAD（中位数绝对偏差），对极端值比标准差稳健。"""
+
+    op_name = "mad"
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动 MAD。"""
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).apply(_mad_window, raw=True))
+
+
+class Count(_TimeSeriesOp):
+    """滚动有效观测数（非 NaN 个数）。"""
+
+    op_name = "count"
+
+    def __init__(self, child: Expression, window: int, min_periods: int = 1) -> None:
+        """默认 ``min_periods=1``：计数本身就在描述有效数据量。"""
+        super().__init__(child, window, min_periods)
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组统计滚动窗口内的有效值。"""
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).count())
+
+
+class IdxMax(_TimeSeriesOp):
+    """滚动最大值的位置（1=窗口最早，``window``=窗口最新）。"""
+
+    op_name = "idxmax"
+
+    def __init__(self, child: Expression, window: int, min_periods: int = 1) -> None:
+        """默认 ``min_periods=1``，与 qlib 一致。"""
+        super().__init__(child, window, min_periods)
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动 argmax。"""
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).apply(_argmax_1based, raw=True))
+
+
+class IdxMin(_TimeSeriesOp):
+    """滚动最小值的位置（1=窗口最早，``window``=窗口最新）。"""
+
+    op_name = "idxmin"
+
+    def __init__(self, child: Expression, window: int, min_periods: int = 1) -> None:
+        """默认 ``min_periods=1``，与 qlib 一致。"""
+        super().__init__(child, window, min_periods)
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动 argmin。"""
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).apply(_argmin_1based, raw=True))
+
+
+class TSRank(_TimeSeriesOp):
+    """时序滚动百分位秩（当前值在窗口内的位置，``(0, 1]``）。
+
+    Note:
+        与 :class:`Rank` 不同：``Rank`` 是**截面**秩（同一天跨股票），
+        本算子才是 qlib 的 ``Rank`` 语义（同一股票跨时间）。
+    """
+
+    op_name = "ts_rank"
+
+    def __init__(self, child: Expression, window: int, min_periods: int = 1) -> None:
+        """默认 ``min_periods=1``，与 qlib 一致。"""
+        super().__init__(child, window, min_periods)
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动百分位秩。"""
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).rank(pct=True))
+
+
+class WMA(_TimeSeriesOp):
+    """线性加权移动平均（权重 ``1,2,...,window``，越新权重越大）。"""
+
+    op_name = "wma"
+
+    def __init__(self, child: Expression, window: int, min_periods: int = 1) -> None:
+        """默认 ``min_periods=1``，与 qlib 一致。"""
+        super().__init__(child, window, min_periods)
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求线性加权均值。"""
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).apply(_weighted_mean, raw=True))
+
+
+class EMA(_TimeSeriesOp):
+    """指数移动平均（``span=window``，pandas/qlib 默认 ``adjust=True``）。"""
+
+    op_name = "ema"
+
+    def __init__(self, child: Expression, window: int, min_periods: int = 1) -> None:
+        """默认 ``min_periods=1``，与 qlib 一致。"""
+        super().__init__(child, window, min_periods)
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求 EMA。"""
+        return self._apply(view, lambda s: s.ewm(span=self.window, min_periods=self.min_periods, adjust=True).mean())
+
+
+class Slope(_TimeSeriesOp):
+    """滚动线性回归斜率（x=0..window-1，对当前窗口做 OLS）。"""
+
+    op_name = "slope"
+
+    def __init__(self, child: Expression, window: int, min_periods: int | None = None) -> None:
+        """窗口至少 2。"""
+        if window < 2:
+            raise ValueError(f"Slope 的 window 至少 2：{window}")
+        super().__init__(child, window, min_periods if min_periods is not None else max(2, int(window) // 2))
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动斜率。"""
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).apply(_slope_window, raw=True))
+
+
+class Rsquare(_TimeSeriesOp):
+    """滚动线性回归 R²（常数窗口为 NaN，与 qlib 一致）。"""
+
+    op_name = "rsquare"
+
+    def __init__(self, child: Expression, window: int, min_periods: int | None = None) -> None:
+        """窗口至少 2。"""
+        if window < 2:
+            raise ValueError(f"Rsquare 的 window 至少 2：{window}")
+        super().__init__(child, window, min_periods if min_periods is not None else max(2, int(window) // 2))
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动 R²。"""
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).apply(_rsquare_window, raw=True))
+
+
+class Resi(_TimeSeriesOp):
+    """滚动线性回归残差（窗口最后一点相对拟合值的偏差）。"""
+
+    op_name = "resi"
+
+    def __init__(self, child: Expression, window: int, min_periods: int | None = None) -> None:
+        """窗口至少 2。"""
+        if window < 2:
+            raise ValueError(f"Resi 的 window 至少 2：{window}")
+        super().__init__(child, window, min_periods if min_periods is not None else max(2, int(window) // 2))
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动残差。"""
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).apply(_resi_window, raw=True))
 
 
 class Ref(Expression):
@@ -608,17 +949,12 @@ class Ref(Expression):
         self.n = int(n)
 
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
-        """按 code 分组做位移。"""
-        import pandas as pd
-
-        if "code" not in view.columns:
-            raise KeyError("Ref 需要 view 含 'code' 列")
+        """按 code 分组做位移，并把结果还原到原始行序。"""
         vals = self.child.evaluate(view)
-        f = pd.DataFrame({"code": view["code"].to_numpy(), "date": view["date"].to_numpy(), "v": vals.to_numpy()})
-        f = f.sort_values(["code", "date"], kind="stable")
+        f = _grouped_frame(view, {"v": vals})
         # shift(n): n>0 取过去，n<0 取未来（pandas 的语义正是如此）
         out = f.groupby("code", sort=False)["v"].transform(lambda s: s.shift(self.n))
-        return pd.Series(out.to_numpy(), index=view.index)
+        return _restore_series(out, f, view)
 
     @property
     def dependencies(self) -> Sequence[str]:
@@ -648,6 +984,27 @@ class Delay(Ref):
         super().__init__(child, n)
 
 
+class Delta(Ref):
+    """滚动差分：``child(t) - child(t-n)``。"""
+
+    def __init__(self, child: Expression, n: int) -> None:
+        """差值至少要回看 1 期。"""
+        if int(n) < 1:
+            raise ValueError(f"Delta 的 n 必须 >= 1：{n}")
+        super().__init__(child, n)
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求 n 期差分，并还原原始行序。"""
+        vals = self.child.evaluate(view)
+        f = _grouped_frame(view, {"v": vals})
+        out = f.groupby("code", sort=False)["v"].transform(lambda s: s - s.shift(self.n))
+        return _restore_series(out, f, view)
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"delta({self.child.to_string()}, {self.n})"
+
+
 class Corr(Expression):
     """两个序列的滚动相关系数（按 code 分组）。
 
@@ -668,27 +1025,17 @@ class Corr(Expression):
         self.min_periods = int(min_periods) if min_periods is not None else max(2, int(window) // 2)
 
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
-        """按 code 分组求滚动相关。"""
-        import pandas as pd
-
+        """按 code 分组求滚动相关，并把结果还原到原始行序。"""
         a = self.left.evaluate(view)
         b = self.right.evaluate(view)
-        f = pd.DataFrame(
-            {
-                "code": view["code"].to_numpy(),
-                "date": view["date"].to_numpy(),
-                "a": a.to_numpy(),
-                "b": b.to_numpy(),
-            }
-        )
-        f = f.sort_values(["code", "date"], kind="stable")
+        f = _grouped_frame(view, {"a": a, "b": b})
 
         def _corr(g: pd.DataFrame) -> pd.Series:
             return g["a"].rolling(self.window, min_periods=self.min_periods).corr(g["b"])
 
         out = f.groupby("code", sort=False)[["a", "b"]].apply(_corr)
-        out = out.reset_index(level=0, drop=True).sort_index()
-        return pd.Series(out.to_numpy(), index=view.index)
+        out = out.reset_index(level=0, drop=True).reindex(f.index)
+        return _restore_series(out, f, view)
 
     @property
     def dependencies(self) -> Sequence[str]:
@@ -700,10 +1047,6 @@ class Corr(Expression):
         """窗口计入回看。"""
         return max(self.left.lookback, self.right.lookback, self.window)
 
-    # ===========================================================================
-    # 截面算子（同一天跨标的比较 —— 逐日独立，无需 groupby 排序）
-    # ===========================================================================
-
     def __repr__(self) -> str:
         """人类可读表示。"""
         return f"Corr({self.left!r}, {self.right!r}, {self.window})"
@@ -713,8 +1056,59 @@ class Corr(Expression):
         return f"corr({self.left.to_string()}, {self.right.to_string()}, {self.window})"
 
 
+class Cov(Expression):
+    """两个序列的滚动协方差（按 code 分组）。
+
+    Args:
+        left: 左序列。
+        right: 右序列。
+        window: 窗口长度。
+        min_periods: 最少有效观测。
+    """
+
+    def __init__(self, left: Expression, right: Expression, window: int, min_periods: int | None = None) -> None:
+        """保存两侧与窗口。"""
+        if window < 2:
+            raise ValueError(f"窗口至少 2：{window}")
+        self.left = left
+        self.right = right
+        self.window = int(window)
+        self.min_periods = int(min_periods) if min_periods is not None else max(2, int(window) // 2)
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动协方差，并把结果还原到原始行序。"""
+        a = self.left.evaluate(view)
+        b = self.right.evaluate(view)
+        f = _grouped_frame(view, {"a": a, "b": b})
+
+        def _cov(g: pd.DataFrame) -> pd.Series:
+            return g["a"].rolling(self.window, min_periods=self.min_periods).cov(g["b"])
+
+        out = f.groupby("code", sort=False)[["a", "b"]].apply(_cov)
+        out = out.reset_index(level=0, drop=True).reindex(f.index)
+        return _restore_series(out, f, view)
+
+    @property
+    def dependencies(self) -> Sequence[str]:
+        """合并两侧依赖。"""
+        return tuple(dict.fromkeys([*self.left.dependencies, *self.right.dependencies]))
+
+    @property
+    def lookback(self) -> int:
+        """窗口计入回看。"""
+        return max(self.left.lookback, self.right.lookback, self.window)
+
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"Cov({self.left!r}, {self.right!r}, {self.window})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"cov({self.left.to_string()}, {self.right.to_string()}, {self.window})"
+
+
 class _CrossSectionOp(Expression):
-    """截面算子基类（按日期分组）。"""
+    """截面算子基类：**逐日**独立计算，不跨日。"""
 
     #: 算子名（子类覆写）。
     op_name: str = "cs"
@@ -726,8 +1120,6 @@ class _CrossSectionOp(Expression):
     def to_string(self) -> str:
         """可读公式。"""
         return f"{self.op_name}({self.child.to_string()})"
-
-    """截面算子基类：**逐日**独立计算，不跨日。"""
 
     def __init__(self, child: Expression) -> None:
         """保存子表达式。"""
@@ -813,17 +1205,18 @@ class ElemMin(Expression):
 
 
 class Rank(_CrossSectionOp):
-    """Rank 算子。"""
-
-    op_name = "rank"
-
     """截面百分位秩（0~1），逐日计算。
 
     Note:
         学自 qlib 的 ``CSRankNorm``。**秩比 z-score 稳健** ——
         旧项目实测 104/145 个因子呈倒 U 型，极值段反而是噪声，
         秩变换天然压缩极值。
+
+        这是**截面**秩（同一天跨股票）；qlib 的时序 ``Rank`` 在本项目叫
+        :class:`TSRank`（同一股票跨时间）。
     """
+
+    op_name = "rank"
 
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
         """逐日求百分位秩。"""
@@ -835,11 +1228,9 @@ class Rank(_CrossSectionOp):
 
 
 class ZScore(_CrossSectionOp):
-    """ZScore 算子。"""
+    """截面 z 分数（减均值除标准差），逐日计算。"""
 
     op_name = "zscore"
-
-    """截面 z 分数（减均值除标准差），逐日计算。"""
 
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
         """逐日标准化。"""
@@ -857,22 +1248,39 @@ class ZScore(_CrossSectionOp):
 
 __all__ = [
     "Abs",
+    "Cov",
+    "Count",
+    "Delta",
     "ElemMax",
     "ElemMin",
+    "EMA",
     "Constant",
     "Corr",
     "Delay",
     "Expression",
     "Field",
+    "IdxMax",
+    "IdxMin",
+    "Kurt",
     "Log",
+    "Mad",
     "Max",
     "Mean",
+    "Med",
     "Min",
+    "Quantile",
     "Rank",
     "Ref",
+    "Resi",
+    "Rsquare",
     "Sign",
+    "Skew",
+    "Slope",
     "Std",
     "Sum",
+    "TSRank",
+    "Var",
     "Where",
+    "WMA",
     "ZScore",
 ]

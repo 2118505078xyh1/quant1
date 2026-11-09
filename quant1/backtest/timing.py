@@ -58,6 +58,7 @@ class TimingTrade:
         shares: 股数（整手）。
         commission: 佣金。
         cash_after: 成交后现金。
+        impact: 冲击成本（元，仅归因；已含在成交价里）。
     """
 
     date: pd.Timestamp
@@ -66,6 +67,7 @@ class TimingTrade:
     shares: int
     commission: float
     cash_after: float
+    impact: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         """转 dict。"""
@@ -76,6 +78,7 @@ class TimingTrade:
             "shares": self.shares,
             "commission": self.commission,
             "cash_after": self.cash_after,
+            "impact": self.impact,
         }
 
 
@@ -120,7 +123,7 @@ class TimingResult:
     def trades_frame(self) -> pd.DataFrame:
         """成交明细表。"""
         if not self.trades:
-            return pd.DataFrame(columns=["date", "side", "price", "shares", "commission", "cash_after"])
+            return pd.DataFrame(columns=["date", "side", "price", "shares", "commission", "cash_after", "impact"])
         return pd.DataFrame([t.to_dict() for t in self.trades])
 
     def to_dict(self) -> dict[str, Any]:
@@ -283,7 +286,7 @@ def run_timing(
                 for t in filled:
                     current_cash -= t.shares * t.price + t.commission
                     shares += t.shares
-                    trades.append(TimingTrade(row.date, "buy", t.price, t.shares, t.commission, current_cash))
+                    trades.append(TimingTrade(row.date, "buy", t.price, t.shares, t.commission, current_cash, t.impact))
 
         elif want == 0 and shares > 0:
             filled, reject_map = exchange.sell(
@@ -298,7 +301,7 @@ def run_timing(
                 for t in filled:
                     current_cash += t.shares * t.price - t.commission
                     shares -= t.shares
-                    trades.append(TimingTrade(row.date, "sell", t.price, t.shares, t.commission, current_cash))
+                    trades.append(TimingTrade(row.date, "sell", t.price, t.shares, t.commission, current_cash, t.impact))
 
         navs.append(current_cash + shares * price_close)
         positions.append(shares)

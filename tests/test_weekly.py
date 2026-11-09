@@ -366,7 +366,7 @@ def test_summarize_matches_manual_formula() -> None:
     years = (dates[-1] - dates[0]).days / 365.25
     total = float(nav.iloc[-1] / nav.iloc[0] - 1.0)
     annual = (1.0 + total) ** (1.0 / years) - 1.0
-    vol = float(rets.std(ddof=1) * np.sqrt(252))
+    vol = float(rets.std(ddof=1) * np.sqrt(W.TRADING_DAYS_PER_YEAR))
     assert got.total == pytest.approx(total, rel=0, abs=0)
     assert got.annual == pytest.approx(annual, rel=0, abs=0)
     assert got.vol == pytest.approx(vol, rel=0, abs=0)
@@ -541,8 +541,8 @@ def test_mid_exclude_tail_keeps_60_percent() -> None:
 
 
 def test_trading_calendar_constants() -> None:
-    """年化基数。"""
-    assert W.TRADING_DAYS_PER_YEAR == 252
+    """年化基数统一 244（与 performance 一致）。"""
+    assert W.TRADING_DAYS_PER_YEAR == 244
     assert W.DAYS_PER_YEAR == 365.25
 
 

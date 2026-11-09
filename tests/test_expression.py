@@ -6,17 +6,35 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from quant1.core.data_view import DataView
 from quant1.core.expression import (
+    EMA,
+    WMA,
     Abs,
     Corr,
+    Count,
+    Cov,
     Delay,
+    Delta,
     ElemMax,
     ElemMin,
     Field,
+    IdxMax,
+    IdxMin,
+    Kurt,
+    Mad,
     Mean,
+    Med,
+    Quantile,
     Rank,
     Ref,
+    Resi,
+    Rsquare,
+    Skew,
+    Slope,
     Std,
+    TSRank,
+    Var,
     Where,
     ZScore,
 )
@@ -250,6 +268,43 @@ def test_ref_negative_is_future():
     assert np.isnan(f.iloc[-1])
 
 
+def test_timeseries_aligns_on_date_major_panel():
+    """**DataView 是 date-major**：时序算子排序后必须还原原始行序。
+
+    旧实现按 ``(code, date)`` 排序后直接把值按位置写回 ``view.index``，
+    在 date-major 面板上会把 A 股票的滚动值错配给 B 股票 —— 不报错，
+    但因子完全失真。这里用两只量级悬殊的股票钉住。
+    """
+    dates = pd.bdate_range("2023-01-01", periods=40)
+    rows = []
+    for d in dates:
+        for code, base in (("A", 1.0), ("B", 1000.0)):
+            rows.append({"date": d, "code": code, "close": base + float(d.day), "volume": float(d.day + 1)})
+    view = DataView(pd.DataFrame(rows))  # 构造时按 date,code 排序
+    frame = view.frame
+
+    got = Mean(Field("close"), 5, min_periods=1).evaluate(frame)
+    want = frame.groupby("code", sort=False)["close"].transform(lambda s: s.rolling(5, min_periods=1).mean())
+    assert np.allclose(got.to_numpy(), want.to_numpy(), equal_nan=True)
+
+    got = Std(Field("close"), 5, min_periods=2).evaluate(frame)
+    want = frame.groupby("code", sort=False)["close"].transform(lambda s: s.rolling(5, min_periods=2).std(ddof=1))
+    assert np.allclose(got.to_numpy(), want.to_numpy(), equal_nan=True)
+
+    got = Ref(Field("close"), 1).evaluate(frame)
+    want = frame.groupby("code", sort=False)["close"].shift(1)
+    assert np.allclose(got.to_numpy(), want.to_numpy(), equal_nan=True)
+
+    got = Corr(Field("close"), Field("volume"), 5, min_periods=2).evaluate(frame)
+    want = (
+        frame.groupby("code", sort=False)[["close", "volume"]]
+        .apply(lambda g: g["close"].rolling(5, min_periods=2).corr(g["volume"]))
+        .reset_index(level=0, drop=True)
+        .reindex(frame.index)
+    )
+    assert np.allclose(got.to_numpy(), want.to_numpy(), equal_nan=True)
+
+
 # ---------------------------------------------------------------------------
 # Expression：截面算子
 # ---------------------------------------------------------------------------
@@ -325,3 +380,162 @@ def test_abs_and_where():
     # 条件为真处取 close，为假处取 low
     c = cond.evaluate(df)
     assert (w[c.fillna(False)].to_numpy() == df.loc[c.fillna(False), "close"].to_numpy()).all()
+
+
+# ---------------------------------------------------------------------------
+# Expression：新增滚动算子（与 pandas 手算对拍）
+# ---------------------------------------------------------------------------
+
+
+def _date_major(n_codes: int = 4, n_dates: int = 60) -> pd.DataFrame:
+    """构造 DataView 的 date-major 面板，专门覆盖行序错位风险。"""
+    return DataView(make_panel(n_codes=n_codes, n_dates=n_dates, seed=11)).frame
+
+
+def test_var_equals_std_squared():
+    """``Var`` 与 ``Std`` 必须同口径（样本方差，``ddof=1``）。"""
+    df = _date_major()
+    var = Var(Field("close"), 10).evaluate(df)
+    std = Std(Field("close"), 10).evaluate(df)
+    assert np.allclose(var.to_numpy(), (std**2).to_numpy(), equal_nan=True)
+
+
+def test_quantile_and_med_match_pandas():
+    """分位数与中位数直接对拍 pandas rolling。"""
+    df = _date_major()
+    got = Quantile(Field("close"), 10, q=0.25).evaluate(df)
+    want = df.groupby("code", sort=False)["close"].transform(lambda s: s.rolling(10, min_periods=5).quantile(0.25))
+    assert np.allclose(got.to_numpy(), want.to_numpy(), equal_nan=True)
+
+    med = Med(Field("close"), 10).evaluate(df)
+    want_med = df.groupby("code", sort=False)["close"].transform(lambda s: s.rolling(10, min_periods=5).median())
+    assert np.allclose(med.to_numpy(), want_med.to_numpy(), equal_nan=True)
+
+
+def test_mad_is_median_absolute_deviation():
+    """MAD 是 ``median(|x - median(x)|)``，不是标准差。"""
+    dates = pd.bdate_range("2023-01-01", periods=5)
+    df = pd.DataFrame({"date": dates, "code": "A", "close": [1.0, 2.0, 3.0, 10.0, 5.0]})
+    got = Mad(Field("close"), 5, min_periods=5).evaluate(df)
+    x = np.array([1.0, 2.0, 3.0, 10.0, 5.0])
+    want = float(np.median(np.abs(x - np.median(x))))
+    assert got.iloc[-1] == pytest.approx(want)
+    assert want < x.std(ddof=1), "MAD 应比标准差稳健"
+
+
+def test_count_and_idx_ops():
+    """``Count`` 数有效值；``IdxMax/IdxMin`` 返回 1 基位置。"""
+    dates = pd.bdate_range("2023-01-01", periods=5)
+    df = pd.DataFrame({"date": dates, "code": "A", "close": [3.0, 1.0, 5.0, np.nan, 2.0]})
+    cnt = Count(Field("close"), 5, min_periods=1).evaluate(df)
+    assert cnt.iloc[-1] == pytest.approx(4.0)
+
+    idx_max = IdxMax(Field("close"), 5, min_periods=1).evaluate(df)
+    assert idx_max.iloc[2] == pytest.approx(3.0)  # 窗口 [3,1,5] 最大值在第 3 位
+    idx_min = IdxMin(Field("close"), 5, min_periods=1).evaluate(df)
+    assert idx_min.iloc[2] == pytest.approx(2.0)
+
+
+def test_tsrank_matches_pandas_and_differs_from_rank():
+    """``TSRank`` 是同一股票跨时间的滚动秩，与截面 ``Rank`` 语义不同。"""
+    df = _date_major()
+    got = TSRank(Field("close"), 10, min_periods=5).evaluate(df)
+    want = df.groupby("code", sort=False)["close"].transform(lambda s: s.rolling(10, min_periods=5).rank(pct=True))
+    assert np.allclose(got.to_numpy(), want.to_numpy(), equal_nan=True)
+    ok = got.dropna()
+    assert ok.min() > 0.0 and ok.max() <= 1.0 + 1e-12
+
+    cs = Rank(Field("close")).evaluate(df)
+    assert not np.allclose(got.fillna(0).to_numpy(), cs.fillna(0).to_numpy())
+
+
+def test_wma_weights_newest_most():
+    """WMA 权重为 ``1,2,...,n``，越新权重越大。"""
+    dates = pd.bdate_range("2023-01-01", periods=3)
+    df = pd.DataFrame({"date": dates, "code": "A", "close": [1.0, 2.0, 3.0]})
+    got = WMA(Field("close"), 3, min_periods=3).evaluate(df)
+    want = (1.0 * 1 + 2.0 * 2 + 3.0 * 3) / 6.0
+    assert got.iloc[-1] == pytest.approx(want)
+
+
+def test_ema_matches_pandas_ewm():
+    """EMA 与 pandas ``ewm(span=N, adjust=True)`` 一致。"""
+    df = _date_major()
+    got = EMA(Field("close"), 5, min_periods=1).evaluate(df)
+    want = df.groupby("code", sort=False)["close"].transform(lambda s: s.ewm(span=5, min_periods=1, adjust=True).mean())
+    assert np.allclose(got.to_numpy(), want.to_numpy(), equal_nan=True)
+
+
+def test_slope_rsquare_resi_match_manual_ols():
+    """斜率 / R² / 残差用同一窗口的 OLS 手算对拍。"""
+    dates = pd.bdate_range("2023-01-01", periods=10)
+    y = np.array([1.0, 2.0, 4.0, 3.0, 5.0, 7.0, 6.0, 8.0, 9.0, 10.0])
+    df = pd.DataFrame({"date": dates, "code": "A", "close": y})
+    window = 5
+
+    slope, r2, resi = (
+        Slope(Field("close"), window, min_periods=window).evaluate(df),
+        Rsquare(Field("close"), window, min_periods=window).evaluate(df),
+        Resi(Field("close"), window, min_periods=window).evaluate(df),
+    )
+    for end in range(window, len(y)):
+        seg = y[end - window : end]
+        t = np.arange(window, dtype=float)
+        coef = np.polyfit(t, seg, 1)
+        pred = np.polyval(coef, t)
+        ss_res = float(np.sum((seg - pred) ** 2))
+        ss_tot = float(np.sum((seg - seg.mean()) ** 2))
+        assert slope.iloc[end - 1] == pytest.approx(coef[0])
+        assert r2.iloc[end - 1] == pytest.approx(1.0 - ss_res / ss_tot)
+        assert resi.iloc[end - 1] == pytest.approx(seg[-1] - pred[-1])
+
+
+def test_delta_is_n_period_difference():
+    """``Delta`` = 当前值 − n 期前值。"""
+    dates = pd.bdate_range("2023-01-01", periods=5)
+    df = pd.DataFrame({"date": dates, "code": "A", "close": [10.0, 11.0, 12.0, 13.0, 14.0]})
+    got = Delta(Field("close"), 2).evaluate(df)
+    assert np.isnan(got.iloc[0]) and np.isnan(got.iloc[1])
+    assert got.iloc[2] == pytest.approx(2.0)
+    assert got.iloc[4] == pytest.approx(2.0)
+
+
+def test_cov_matches_pandas():
+    """滚动协方差与 pandas 对拍。"""
+    df = _date_major()
+    got = Cov(Field("close"), Field("volume"), 10).evaluate(df)
+    want = (
+        df.groupby("code", sort=False)[["close", "volume"]]
+        .apply(lambda g: g["close"].rolling(10, min_periods=5).cov(g["volume"]))
+        .reset_index(level=0, drop=True)
+        .reindex(df.index)
+    )
+    assert np.allclose(got.to_numpy(), want.to_numpy(), equal_nan=True)
+
+
+def test_skew_kurt_need_enough_points():
+    """偏度至少 3 个点、峰度至少 4 个点，不足给 NaN。"""
+    dates = pd.bdate_range("2023-01-01", periods=8)
+    df = pd.DataFrame({"date": dates, "code": "A", "close": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 9.0]})
+    sk = Skew(Field("close"), 5).evaluate(df)
+    ku = Kurt(Field("close"), 5).evaluate(df)
+    assert sk.iloc[:2].isna().all()
+    assert ku.iloc[:3].isna().all()
+    assert np.isfinite(sk.iloc[-1]) and np.isfinite(ku.iloc[-1])
+
+
+def test_pow_and_logical_operators():
+    """``**`` / ``&`` / ``|`` / ``~`` 重载后仍返回表达式。"""
+    df = _date_major(n_dates=20)
+    sq = (Field("close") ** 2).evaluate(df)
+    assert np.allclose(sq.to_numpy(), (df["close"] ** 2).to_numpy())
+
+    cube = (2 ** Field("close")).evaluate(df)  # 反向幂
+    assert np.allclose(cube.to_numpy(), (2 ** df["close"]).to_numpy())
+
+    cond = Field("close") > Field("low")
+    both = (cond & (Field("volume") > 0)).evaluate(df)
+    either = (cond | (Field("volume") > 0)).evaluate(df)
+    neg = (~cond).evaluate(df)
+    assert both.dtype == bool and either.dtype == bool and neg.dtype == bool
+    assert (neg.to_numpy() == ~cond.evaluate(df).to_numpy()).all()

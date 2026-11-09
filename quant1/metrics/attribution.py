@@ -21,10 +21,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from quant1.config import TRADING_DAYS_PER_YEAR
+
 logger = logging.getLogger(__name__)
 
-#: 年化交易日数。
-TRADING_DAYS_PER_YEAR = 244
+#: 年化交易日数。统一来自 :mod:`quant1.config`；保留模块级别名兼容旧调用方。
 
 #: 总收益的对数绝对值小于此值时，不报「年度贡献占比」。
 CONTRIBUTION_MIN_LOG = 0.05

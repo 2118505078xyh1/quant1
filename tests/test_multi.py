@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 
 import numpy as np
@@ -222,9 +223,12 @@ def test_save_outputs_creates_three_files(tmp_path) -> None:
         code="999999",
     )
     paths = examples.save_outputs(result, tmp_path)
-    assert set(paths) == {"xlsx", "html", "png"}
+    assert set(paths) == {"xlsx", "html", "png", "manifest"}
     for path in paths.values():
         assert os.path.exists(path)
+    payload = json.loads(paths["manifest"].read_text(encoding="utf-8"))
+    assert payload["strategy"]["name"] == "TEST@999999"
+    assert payload["artifacts"]["png"] == "TEST@999999.png"
 
 
 def test_describe_result_without_attribution() -> None:

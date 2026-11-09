@@ -13,6 +13,7 @@ from quant1.engine.sizing import FixedGross, PositionSizer, TopN, VolTarget
 from quant1.engine.walk_forward import BacktestResult, WalkForwardEngine
 from quant1.factors import library as lib
 from quant1.metrics.evaluator import Evaluator, cagr, max_drawdown
+from quant1.strategy import runner
 
 # ---------------------------------------------------------------------------
 # 面板工具
@@ -594,3 +595,70 @@ def test_split_fix_handles_split_at_first_row():
     # 修复后不应有 >25% 的单日跳变
     r = fx["hfq_close"].pct_change().abs().max()
     assert r < 0.25, f"修复后仍有 {r:.1%} 的跳变"
+
+
+# --------------------------------------------------------------------------
+# 价格精度：float32 存储误差的消除
+# --------------------------------------------------------------------------
+
+
+def test_round_price_columns_removes_float32_artifacts() -> None:
+    """**回归测试**：必须 ``astype(float).round(3)``，否则净值与旧项目不逐位一致。
+
+    库里价格列是 DuckDB ``FLOAT``（float32）。真实报价 ``5.31`` 存进去再
+    读出来是 ``5.309999942779541``。旧项目引擎用 ``astype(float).round(3)``
+    消除它，新项目曾漏掉这一步。
+
+    实测（601898 / DMA(2,23) / 2020-2024）：漏掉时净值末端差 **3.72e-07**，
+    年化差 1.8e-06；补上后 maxdiff 恰好 **0.0**。
+    """
+    from quant1.backtest.price_basis import PRICE_ROUND_NDIGITS, round_price_columns
+
+    dirty = np.array([5.31, 5.17, 13.69, 13565.98], dtype=np.float32)
+    frame = pd.DataFrame({"open": dirty, "close": dirty, "hfq_open": dirty, "hfq_close": dirty})
+    # 前提：float32 确实带脏尾巴（否则这个测试没意义）
+    assert float(dirty[0]) != 5.31
+    round_price_columns(frame, ["hfq_open", "hfq_close"])
+    assert frame["hfq_open"].iloc[0] == 5.31
+    assert frame["hfq_close"].iloc[0] == 5.31
+    assert frame["hfq_open"].iloc[3] == 13565.98
+    # 未指定的列不被改动（避免顺手把财务列也 round 掉）
+    assert frame["open"].iloc[0] == float(dirty[0])
+    assert PRICE_ROUND_NDIGITS == 3
+
+
+def test_round_price_columns_is_idempotent() -> None:
+    """重复调用结果不变，且把类型定为 float64。"""
+    from quant1.backtest.price_basis import round_price_columns
+
+    frame = pd.DataFrame({"open": np.array([2.083, 2.797], dtype=np.float32)})
+    round_price_columns(frame, ["open"])
+    once = frame["open"].to_numpy()
+    round_price_columns(frame, ["open"])
+    assert np.array_equal(once, frame["open"].to_numpy())
+    assert frame["open"].dtype == np.float64
+
+
+def test_round_price_columns_skips_missing() -> None:
+    """列不存在时跳过（新表可能没有某些复权列）。"""
+    from quant1.backtest.price_basis import round_price_columns
+
+    frame = pd.DataFrame({"open": [1.0]})
+    round_price_columns(frame, ["open", "hfq_open", "nope"])
+    assert list(frame.columns) == ["open"]
+
+
+@pytest.mark.network
+def test_run_timing_matches_old_project_bitwise() -> None:
+    """端到端：601898 / DMA(2,23) / 2020-2024 与旧项目**逐位一致**。
+
+    这条测试是 :func:`test_round_price_columns_removes_float32_artifacts`
+    的端到端版本 —— 只有价格精度步骤在位时才通过。
+    """
+    result = runner.run_backtest("601898", "双均线策略", {"short_period": 2, "long_period": 23}, "2020-01-01", "2024-12-31", bench=None)
+    assert result.metrics["strategy_cagr"] == 0.026779611381034574
+    assert result.metrics["strategy_sharpe"] == 0.14184692460540327
+    assert result.metrics["strategy_return"] == 0.14116095320000088
+    assert result.metrics["strategy_max_dd"] == -0.3699312675508606
+    assert result.metrics["tot_trades"] == 55
+    assert np.asarray(result.trade_df["price"])[0] == 5.31

@@ -5,9 +5,9 @@
 
 | 指标 | 数值 |
 |---|---|
-| 迁移进度 | **79 / 109 个文件**（另 2 个有意删除），约 31,718 / 36,158 行（**87.7%**） |
+| 迁移进度 | **81 / 109 个文件**（另 2 个有意删除），约 32,669 / 36,158 行（**90.4%**） |
 | 代码规模 | 83 个文件 / 36,900 行（不含测试；测试 33 个文件 / 16,900 行） |
-| 测试 | **1,478 passed** + 11 network（`pytest -m network` 单独跑） |
+| 测试 | **1,524 passed** + 13 network（`pytest -m network` 单独跑） |
 | 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
 
 进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
@@ -59,6 +59,7 @@ quant1/
 │   ├── price_fix.py      ETF 份额折算修复（159915 + 159943 教训）
 │   ├── pipeline.py       行情增量 / 大表重建 / 库重建
 │   ├── finance_pipeline.py  财务增量 + 分区落盘
+│   ├── index_source.py   纳指基准（`^NDX` 指数本身，非 ETF 行情）
 │   └── screen.py         选股粗筛（逐日滚动 + 确定性 tie-breaker）
 ├── paths.py              唯一路径来源（环境变量可覆盖）
 ├── factors/
@@ -92,6 +93,11 @@ quant1/
 │   ├── runner.py         注册表 + 回测流水线 + 参数网格
 │   ├── multi.py          批量扫描（横向/纵向，按需并行）
 │   └── examples.py       CLI 单次回测
+├── scripts/
+│   ├── screen.py         粗筛 IC / 补缺 / 清理 / 导出（4 脚本合并）
+│   ├── value_filter.py   价值过滤 + 多因子对比实验
+│   ├── etf.py            ETF 六类组合（回测/风险平价/仓位/聚类）
+│   └── sweep.py          参数扫描（含公平对照，揭示短样本假象）
 └── metrics/
     ├── performance.py    全套绩效（口径写死）
     ├── attribution.py    年度归因 + 滚动窗口
@@ -270,7 +276,7 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 绩效指标 | key 完全一致，数值零差异（3 组 seed） |
 | 多重检验 | 60 随机 p 值阈值与拒绝集完全相同 |
 | 5 个经典策略 | **5/5 逐位一致**（500 bar × 3 seed） |
-| 端到端策略回测 | **7/7 一致**，最大净值差 **3.72e-07** |
+| 端到端策略回测 | **7/7 逐位一致**，最大净值差 **0.0**（修复价格精度后） |
 | 归因 / 策略库 | 逐位一致（max_dd 差 5.55e-17 来自求和结合律） |
 | 截面正交化 | maxdiff **0.000e+00** |
 | 截面中性化 | 行业/市值/两者/秩空间 4 组 maxdiff **0.000e+00** |
@@ -286,6 +292,8 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 选股粗筛 | `screen_sql`/`pe_predicate`/`rank_expr` 逐字一致；894/865/697 只列表相等且可复现 |
 | CAPM 归因 | beta/r2/t/n **逐位一致**；alpha 差异**精确等于 252/244**（年化口径统一） |
 | 财务贴取 | 87,027 行 / 2,366 只 maxdiff **0**；`merge_asof` 无前视（2023-01-10 无财报） |
+| 参数扫描 | 网格/汇总/分档 22 项全一致；真库 3 只 × 14 组合 42 行**逐位一致** |
+| 纳指基准 | 解析/区间/年化公式逐项对照（网络测试单独跑） |
 
 ## 迁移中发现并修复的 bug
 
@@ -326,6 +334,7 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 31 | `cagr` 用 `nav[-1] - 1.0` 而不是 `nav[-1]/nav[0]` | 起点非 1.0 时错得离谱：513100 收盘价序列 **61.75% vs 15.56%**（差 46.2pp） |
 | 32 | `scatter_groupby_rolling` 位置层是 object 数组时直接索引 | `IndexError: arrays used as indices must be of integer type`，看不出是索引类型问题 |
 | 33 | `disclosure_deadline` 对非标准报告期静默回退到「+4 个月」 | `2024-11-30 + 4 月` 得 `2025-03-30`（11-31 不存在触发月末调整），比真年报截止日早 31 天，**财报未披露就被当已披露** |
+| 34 | 价格列漏了 `astype(float).round(3)` | 库里价格是 DuckDB **FLOAT（float32）**，`5.31` 读出来是 `5.309999942779541`。旧项目三个引擎都有这步，新项目漏了 → 601898/DMA(2,23)/2020-2024 净值差 **3.72e-07**（曾被误归因为「float32 上限」）。补上后 maxdiff 恰好 **0.0** |
 
 ## 为什么不迁移两个文件
 
@@ -354,6 +363,9 @@ MIGRATION.md 里标 `[-]`：
 * **分组回测的浮点末位差 5.9e-08**：`GroupEngine` 把开/收盘价存成
   **float32**（383 万行内存减半），旧项目用 float64。相对差 2e-8 ≈ float32
   eps，是预期内的；要逐位一致需改回 float64，代价是内存翻倍。
+  （注意：这与上面第 34 条的 `round(3)` 不是同一回事 —— 那条是
+  **timing 引擎**的价格精度，已修；这条是 **GroupEngine** 的矩阵 dtype，
+  旧项目自己也是 float32，所以两边一致、不需要修。）
 * **回测复权价默认 `True`**：引擎不建模股息，用不复权价会系统性低估
   40+ pp（601898 +91.33% vs +152.8%）。
 
@@ -361,7 +373,7 @@ MIGRATION.md 里标 `[-]`：
 
 ```bash
 export PYTHONIOENCODING=utf-8      # Windows 控制台必须
-python -m pytest                    # 1,478 passed（默认跳过 network）
+python -m pytest                    # 1,524 passed（默认跳过 network）
 python -m pytest -m network         # 跑需要真实网络的测试
 python -m ruff check . && python -m black --check .
 ```
@@ -375,10 +387,8 @@ python -m ruff check . && python -m black --check .
 
 下一批（见 `MIGRATION.md`）：
 
-1. 脚本层（`weekly.py` 679 / `composite.py` 515 / `sweep.py` 410）
-2. Web 层（`server.py` 445 / `tasks.py` 305 / `jobs.py` 198 / `payload.py` 166）
-3. 顶层工具（`stock_code.py` 136）+ `backtest/cerebro.py` 剩余
-5. 脚本层（`zoo.py` 1597 / `etf.py` 1430 / `vs_benchmark.py` 576 …）
-6. Web（`server.py` 445 / `jobs.py` 198 / `tasks.py` 305）
+1. 脚本层（`weekly_holding_compare.py` 679）
+2. Web 层（`server.py` 445 / `tasks.py` 305 / `jobs.py` 198 / `payload.py` 166 / `__main__.py` 62）
+3. `backtest/cerebro_numba.py` 476 / `backtest/data_handler.py` 264（或标 `[-]`）
 
 **删除旧项目的前提**：全部 `[x]` + 对照测试通过 + 旧项目所有测试的等价覆盖。

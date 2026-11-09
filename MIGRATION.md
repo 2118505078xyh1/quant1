@@ -135,7 +135,7 @@
 | `[x]` | `ic_is_oos.py` 核心 | 557 | `metrics/research.py` | IS/OOS + CAPM 归因（逐位一致） |
 | `[x]` | `composite_on_screen.py` | 515 | `factors/composite_backtest.py` | 组合回测（并入合成层） |
 | `[x]` | `multi_factor_vs_ndx.py` 核心 | 576 | `metrics/research.py` | CAPM 归因（算法逐位一致） |
-| `[ ]` | `param_sweep.py` | 410 | `scripts/sweep.py` | 参数扫描 |
+| `[x]` | `param_sweep.py` | 410 | `scripts/sweep.py` | 参数扫描（22 项对照 + 真库 42 行逐位一致） |
 | `[ ]` | `weekly_holding_compare.py` | 679 | `scripts/weekly.py` | 周度对比 |
 | `[x]` | `value_filter_experiment.py` | 318 | `scripts/value_filter.py` | 价值过滤（merge_asof 防前视） |
 | `[x]` | `backfill_gap.py` | 222 | `scripts/screen.py` | 补缺（并入 screen） |
@@ -160,7 +160,8 @@
 | `[x]` | `config.py` | 137 | `quant1/config.py` | 配置 + 费率档 |
 | `[x]` | `fees.py` | 65 | `quant1/config.py` | commission() |
 | `[x]` | `indicators.py` + `data_handler` | 487+175 | `factors/indicators.py` | 31 列指标，与旧版逐值一致 |
-| `[ ]` | `stock_code.py` | 136 | `quant1/data/codes.py` | 代码标准化 |
+| `[x]` | `stock_code.py` | 136 | `quant1/data/codes.py` | 代码标准化 |
+| `[x]` | — | — | `quant1/data/index_source.py` | 纳指基准（`^NDX` 指数本身，非 ETF 行情） |
 | `[x]` | `path_all.py` | 85 | `paths.py` | 路径（环境变量覆盖） |
 
 ---
@@ -175,13 +176,13 @@
 
 ## 当前进度
 
-- 已完成：**79 / 109 个文件**（另 2 个有意删除）
-- 行数：**31,718 / 36,158**（87.7%）
-- 测试：**1,478 个通过**（`-m 'not network'`），11 个网络测试跳过
+- 已完成：**81 / 109 个文件**（另 2 个有意删除）
+- 行数：**32,669 / 36,158**（90.4%）
+- 测试：**1,524 个通过**（`-m 'not network'`），13 个网络测试跳过
 - 对照测试：见 `tests/test_by_code_calc.py` / `test_dashboard.py` /
   `test_etf.py` / `test_zoo.py` / `test_pipeline.py` 的模块 docstring
   （每组都标了实测差异）
 - 新项目实际代码：78 个文件 / 35,000 行（含新增拆分与增强）
-- 下一步：脚本层（`weekly.py` 679、`composite.py` 515、`sweep.py` 410）/
-  Web 层（5 个文件 1,176 行）/ 顶层工具（`stock_code.py` 136）/
+- 下一步：脚本层（`weekly.py` 679）/
+  Web 层（5 个文件 1,176 行）/
   `cerebro.py` 剩余

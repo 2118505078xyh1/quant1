@@ -73,6 +73,47 @@ DEFAULT_ADJUSTED = True
 #: 基础价格列的后缀。
 BASE_FIELDS: tuple[str, ...] = ("open", "close")
 
+#: 价格列的展示精度（小数位）。
+#:
+#: **不是格式化，是必需的数值修正。** 库里 ``open`` / ``close`` / ``hfq_open`` /
+#: ``hfq_close`` 都是 DuckDB ``FLOAT``（即 **float32**）。真实报价 ``5.31``
+#: 存进去再读出来是 ``5.309999942779541``（float32 → float64 的晋升误差
+#: ≈ 5.7e-08）。这个误差会随每次「买入 → 卖出 → 再买入」的现金结算累积，
+#: 实测 601898 / DMA(2,23) / 2020-2024 的净值末端差 **3.72e-07**，年化差
+#: **1.8e-06 pp**。
+#:
+#: 旧项目三个引擎（``cerebro`` / ``cerebro_numba`` / ``grid``）都做了
+#: ``astype(float).round(3)`` 来消除它。去掉这步后新旧净值 **不再逐位一致** ——
+#: 所以它不是「可选的显示格式」，是迁移中丢失的必要步骤。
+#:
+#: 为什么是 3 位：A 股报价最小变动 0.01 元、ETF 三位小数，3 位足够覆盖且
+#: 不会把真实价格改掉（``round(5.309999942779541, 3) == 5.31``）。
+PRICE_ROUND_NDIGITS = 3
+
+
+def round_price_columns(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """把价格列转为 float64 并四舍五入到 :data:`PRICE_ROUND_NDIGITS` 位。
+
+    Args:
+        frame: 行情表（会被就地修改）。
+        columns: 要处理的列名。
+
+    Returns:
+        pd.DataFrame: 同一个 ``frame``（方便链式调用）。
+
+    Note:
+        **必须先 ``astype(float)`` 再 ``round``。** 直接对 float32 调
+        ``round(3)`` 会先按 float32 精度取整，结果仍是 float32 脏值。
+        先晋升到 float64 再 round，才能得到精确的 ``5.31``。
+
+        调用方只需 :func:`select_price_columns` 拿到列名，然后调本函数 ——
+        引擎与基准共用同一处，不会再出现「改了一边忘了另一边」。
+    """
+    present = [c for c in columns if c in frame.columns]
+    if present:
+        frame[present] = frame[present].astype(float).round(PRICE_ROUND_NDIGITS)
+    return frame
+
 
 def price_columns(adjusted: bool = DEFAULT_ADJUSTED) -> dict[str, str]:
     """返回 ``{逻辑名: 实际列名}`` 映射。
@@ -134,7 +175,9 @@ __all__ = [
     "ADJUSTED_PREFIX",
     "BASE_FIELDS",
     "DEFAULT_ADJUSTED",
+    "PRICE_ROUND_NDIGITS",
     "describe_basis",
     "price_columns",
+    "round_price_columns",
     "select_price_columns",
 ]

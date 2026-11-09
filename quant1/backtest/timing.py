@@ -35,7 +35,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from quant1.backtest.price_basis import DEFAULT_ADJUSTED, describe_basis, select_price_columns
+from quant1.backtest.price_basis import DEFAULT_ADJUSTED, describe_basis, round_price_columns, select_price_columns
 from quant1.core.types import CostProfile, ExchangeRule
 from quant1.engine.exchange import Exchange
 
@@ -223,6 +223,9 @@ def run_timing(
     quotes = quotes.sort_values("date").reset_index(drop=True)
     price_cols = select_price_columns(quotes, adjusted=adjusted)
     open_col, close_col = price_cols
+    # 消除 float32 存储误差 —— 详见 price_basis.PRICE_ROUND_NDIGITS。
+    # 少了这步，601898/2020-2024 的净值与旧项目差 3.72e-07。
+    round_price_columns(quotes, price_cols)
 
     sig = _prepare_signals(signal if signal is not None else quotes, signal_col=signal_col)
     # **lag=1**：把信号按日期对齐到行情，然后下移一格。

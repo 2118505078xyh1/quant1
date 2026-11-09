@@ -502,6 +502,7 @@ def factor_ic_table(
     by_year: bool = False,
     end_date: str | None = None,
     return_series: bool = False,
+    with_tradability: bool = False,
 ):
     """逐因子计算 IC / ICIR 并按方向 / 有效性 / 稳定性给出判读。
 
@@ -513,6 +514,9 @@ def factor_ic_table(
             传 ``freq`` 回退到不重叠行为。
         by_year: 是否额外输出**分年度** IC 列（``IC_2022`` ...）以及
             ``IC_同号年数`` / ``IC_年数``。
+        with_tradability: 是否附带 ``秩自相关`` / ``换手`` / ``年化摩擦`` /
+            ``可交易`` 四列。**强烈建议开** —— IC 高的量价因子换手往往 76%，
+            扣费后归零；只看 IC 会系统性地选中不可交易的因子。
         end_date: 只用 ``date <= end_date`` 的行算 IC。这是**数据截断**，
             前向收益不会越过该日去读样本外价格，与先切片再调用等价；但内部
             不复制整张训练期长表，全市场 808 万行可省约 1.27GB 峰值内存。
@@ -569,9 +573,42 @@ def factor_ic_table(
             row["IC_年数"] = int(len(yearly))
         rows.append(row)
     table = pd.DataFrame(rows)
+    if with_tradability and not table.empty:
+        table = _attach_tradability(table, data, keys, freq=freq)
     if return_series:
         return table, {k: s for k, s in zip(keys, series_list, strict=True)}
     return table
+
+
+def _attach_tradability(table: pd.DataFrame, data: pd.DataFrame, keys: Sequence[str], freq: int) -> pd.DataFrame:
+    """把可交易性四列并进 IC 表。
+
+    Args:
+        table: :func:`factor_ic_table` 的结果。
+        data: 含因子列的长表。
+        keys: 因子列名。
+        freq: 调仓周期（交易日）。
+
+    Returns:
+        pd.DataFrame: 追加了可交易性列的表。
+
+    Note:
+        失败时**只记 warning 并返回原表**，不让整个 IC 表算不出来 ——
+        可交易性是附加信息，不是主结果。
+    """
+    from quant1.factors import ic as _ic
+
+    try:
+        trad = _ic.tradability_table(data, keys, freq=freq)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("可交易性计算失败（%s: %s），IC 表不含该列", type(exc).__name__, exc)
+        return table
+    if trad.empty:
+        return table
+    mapped = trad.rename(
+        columns={"factor": "factor", "rank_autocorr": "秩自相关", "turnover": "换手", "annual_cost": "年化摩擦", "tradable": "可交易"}
+    )
+    return table.merge(mapped[["factor", "秩自相关", "换手", "年化摩擦", "可交易"]], on="factor", how="left")
 
 
 def rank_factors(table: pd.DataFrame) -> pd.DataFrame:

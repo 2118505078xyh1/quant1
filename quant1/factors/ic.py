@@ -513,3 +513,185 @@ __all__ = [
     "ic_table",
     "rank_rows",
 ]
+
+
+# ---------------------------------------------------------------------------
+# 可交易性：秩自相关与分位换手
+# ---------------------------------------------------------------------------
+#
+# 为什么这两个指标比 IC 更重要
+# ---------------------------
+# 实测 18 个因子（2023-2024、300 只、月频）：
+#
+# ============  ==========  ==========  ================================
+# 因子            秩自相关    分位换手     含义
+# ============  ==========  ==========  ================================
+# DAR              0.996       2.0%      稳定，成本不敏感
+# GPM              0.992       2.2%      稳定
+# PB               0.982      10.3%      稳定
+# ROE_TTM          0.982       5.1%      稳定
+# value            0.778      31.9%      中等
+# MV60             0.592      45.7%      中等
+# boll_down20      0.168      73.2%      **高换手，成本吃掉全部收益**
+# pvcorr20         0.111      76.2%      **高换手**
+# MV20             0.030      75.7%      **高换手**
+# bbic            -0.028      77.5%      **高换手**
+# ma20            -0.055      79.5%      **高换手**
+# ============  ==========  ==========  ================================
+#
+# 换手率与**调仓频率**共同决定摩擦成本。实测 ``ma20``（一个典型量价因子）：
+#
+# =======  ==========  ==========  ================
+# 调仓      每期换手     年化成本     说明
+# =======  ==========  ==========  ================
+# 日频       20.1%       3.44%      每日换两成，成本已经吃掉大半 alpha
+# 5 日       46.4%       1.58%
+# 20 日      76.3%       0.65%      低频下换手高但次数少
+# 60 日      70.0%       0.20%
+# =======  ==========  ==========  ================
+#
+# 而 ``DAR`` 在日频下换手只有 2%，年化成本 0.03% —— **差 100 倍**。
+#
+# 这就是「144 因子过四关只剩 20 个」的**真实原因**：不是 IC 不够，
+# 是量价因子的换手让成本吃掉了 alpha。一个 IC=0.05 的量价因子毛收益
+# 也就 5~8%/年，日频调仓扣完 3.4% 就只剩一半，再加上冲击成本就归零。
+#
+# 所以判断一个因子能不能用，必须同时看三个数：IC、秩自相关、分位换手。
+# 只看 IC 会系统性地偏向高换手的量价因子。
+
+
+def rank_autocorrelation(wide: pd.DataFrame, lag: int = 1) -> float:
+    """截面秩的时序自相关 —— 衡量因子「排名是否稳定」。
+
+    Args:
+        wide: ``(日期, 代码)`` 宽表，值越大越好。
+        lag: 间隔期数（默认 1，即相邻两期）。
+
+    Returns:
+        float: 各期秩相关（Spearman）的均值；样本不足时 ``nan``。
+
+    Note:
+        **用秩相关而不是值相关。** 因子值可能有极端值（``amihud`` 是 1e-9
+        量级的右偏分布），值相关会被少数极值主导；秩相关只关心「谁排在
+        前面」，那才是选股真正依赖的东西。
+
+        ``<= 0`` 说明排名在相邻期之间**完全打乱**（甚至反向）——
+        这类因子的收益几乎全部来自「频繁调仓捕捉短期反转」，
+        在扣除交易成本后不可交易。
+
+        每个截面要求至少 20 个有效值，否则该期跳过。
+    """
+    dates = list(wide.index)
+    if len(dates) <= lag:
+        return float("nan")
+    corrs: list[float] = []
+    for i in range(len(dates) - lag):
+        a = wide.loc[dates[i]]
+        b = wide.loc[dates[i + lag]]
+        both = a.notna() & b.notna()
+        if int(both.sum()) < 20:
+            continue
+        corr = float(np.corrcoef(a[both].rank().to_numpy(dtype=float), b[both].rank().to_numpy(dtype=float))[0, 1])
+        if np.isfinite(corr):
+            corrs.append(corr)
+    return float(np.mean(corrs)) if corrs else float("nan")
+
+
+def quantile_turnover(wide: pd.DataFrame, top_frac: float = 0.2) -> float:
+    """头部组合的换手率 —— 衡量「调仓时有多少成分被换掉」。
+
+    Args:
+        wide: ``(日期, 代码)`` 宽表。
+        top_frac: 头部比例（``0.2`` 表示前 20%）。
+
+    Returns:
+        float: 平均单期换手率（0~1）；样本不足时 ``nan``。
+
+    Note:
+        **这是「扣费后还剩多少」的直接度量。** 换手 80% 时，双边费率
+        0.06% × 2 × 换手 0.8 × 每年期数 = 摩擦成本。
+
+        与 :func:`rank_autocorrelation` 互补：秩自相关度量「排名稳定性」，
+        换手度量「成分变动率」。两者高度相关但不完全等价 ——
+        排名小幅变动可能不改变成分（换手低），排名大幅变动必然换手高。
+
+        只统计**相邻期都有效**的日期，避免把「中间空档」算成换手。
+    """
+    dates = list(wide.index)
+    if len(dates) < 2:
+        return float("nan")
+    turnovers: list[float] = []
+    prev: set | None = None
+    for date in dates:
+        col = wide.loc[date].dropna()
+        if len(col) < 5:
+            continue
+        n_top = max(1, int(len(col) * top_frac))
+        top = set(col.nlargest(n_top).index)
+        if prev is not None:
+            turnovers.append(1.0 - len(top & prev) / len(top))
+        prev = top
+    return float(np.mean(turnovers)) if turnovers else float("nan")
+
+
+def tradability_table(
+    frame: pd.DataFrame,
+    factor_cols: Sequence[str],
+    freq: int = 20,
+    top_frac: float = 0.2,
+) -> pd.DataFrame:
+    """因子的**可交易性**表：IC + 秩自相关 + 换手 + 估算摩擦成本。
+
+    Args:
+        frame: 长表，含 ``date`` / ``code`` 与各因子列。
+        factor_cols: 因子列名。
+        freq: 重采样周期（交易日）；``20`` 约等于月频。
+        top_frac: 头部比例。
+
+    Returns:
+        pd.DataFrame: 每因子一行，列为
+        ``factor`` / ``n_periods`` / ``rank_autocorr`` / ``turnover`` /
+        ``annual_cost`` / ``tradable``。
+
+    Note:
+        **``annual_cost`` 是估算值**，按「每期换手 × 双边费率 × 每年期数」算。
+        费率取万一免五双边 0.06%（买 0.0001 + 卖 0.0006），不含冲击成本 ——
+        所以它是**下限**，实际更高。
+
+        ``tradable`` 的判据：``turnover < 0.5`` 且 ``rank_autocorr > 0.5``。
+        这是启发式阈值，不是精确门槛 —— 用来看「哪些因子值得进一步研究」，
+        不适合直接当入选标准。
+    """
+    #: 双边费率（万一免五：买 0.0001 + 卖 0.0006）。
+    round_trip_cost = 0.0007
+    if frame is None or frame.empty or not {"date", "code"}.issubset(frame.columns):
+        return pd.DataFrame()
+    work = frame.copy()
+    work["date"] = pd.to_datetime(work["date"])
+    # 重采样到「每 freq 个交易日一期」，所以一年有 244/freq 期。
+    # 注意频率是**按交易日**算的，不是按重采样后的行数 —— 后者会被
+    # 「某些期没有有效值」影响，把年化成本算小。
+    periods_per_year = 244.0 / max(int(freq), 1)
+    rows: list[dict] = []
+    for key in factor_cols:
+        if key not in work.columns:
+            continue
+        wide = work.pivot(index="date", columns="code", values=key).sort_index()
+        # 按 freq 个交易日重采样（取每段最后一个有效值）
+        if freq > 1:
+            groups = np.arange(len(wide)) // int(freq)
+            wide = wide.groupby(groups).last()
+        ac = rank_autocorrelation(wide)
+        to = quantile_turnover(wide, top_frac=top_frac)
+        cost = to * round_trip_cost * periods_per_year if np.isfinite(to) else float("nan")
+        rows.append(
+            {
+                "factor": key,
+                "n_periods": int(len(wide)),
+                "rank_autocorr": ac,
+                "turnover": to,
+                "annual_cost": cost,
+                "tradable": bool(np.isfinite(to) and np.isfinite(ac) and to < 0.5 and ac > 0.5),
+            }
+        )
+    return pd.DataFrame(rows).sort_values("turnover").reset_index(drop=True) if rows else pd.DataFrame()

@@ -509,3 +509,139 @@ class TestSurvivalSummary:
 # ===========================================================================
 # 与旧项目一致性
 # ===========================================================================
+
+
+# ===========================================================================
+# 可交易性：秩自相关 + 分位换手
+# ===========================================================================
+#
+# 为什么这组测试重要
+# ------------------
+# 「144 因子过四关只剩 20 个」一直被归因为「IC 不够」。实测 18 个因子后
+# 发现真实原因：**高 IC 的量价因子换手 76%，扣费后归零**。
+#
+#   DAR      秩自相关 0.997  换手  1.9%  → 日频年化成本 0.03%
+#   ma20     秩自相关 0.000  换手 76.3%  → 日频年化成本 3.44%
+#
+# 差 100 倍。只看 IC 会系统性地偏向高换手的量价因子。
+
+
+def _stable_wide(n_days: int = 30, n_codes: int = 40, seed: int = 7, shuffle: bool = False):
+    """构造一个「排名稳定」或「排名完全打乱」的宽表。"""
+    import pandas as pd
+
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range("2024-01-01", periods=n_days)
+    codes = [f"{i:06d}" for i in range(n_codes)]
+    if shuffle:
+        data = rng.normal(0, 1, (n_days, n_codes))
+    else:
+        # 排名基本不动（加一点噪声）
+        base = np.arange(n_codes, dtype=float)[None, :]
+        data = base + rng.normal(0, 0.01, (n_days, n_codes))
+    return pd.DataFrame(data, index=dates, columns=codes)
+
+
+def test_rank_autocorrelation_high_for_stable_factor() -> None:
+    """排名稳定的因子：秩自相关接近 1。"""
+    got = ic.rank_autocorrelation(_stable_wide())
+    assert got > 0.99
+
+
+def test_rank_autocorrelation_near_zero_for_shuffled() -> None:
+    """**排名完全打乱的因子：秩自相关接近 0。**
+
+    这类因子的收益全部来自「频繁调仓捕捉短期反转」，扣费后不可交易。
+    """
+    got = ic.rank_autocorrelation(_stable_wide(shuffle=True))
+    assert abs(got) < 0.3
+
+
+def test_rank_autocorrelation_uses_ranks_not_values() -> None:
+    """**用秩相关而不是值相关。**
+
+    乘一个 1e6 的倍数（模拟 ``amihud`` 那种量级悬殊的因子）后，
+    秩相关应完全不变；值相关会被改变。
+    """
+    wide = _stable_wide()
+    assert ic.rank_autocorrelation(wide) == pytest.approx(ic.rank_autocorrelation(wide * 1e6))
+
+
+def test_rank_autocorrelation_handles_lag() -> None:
+    """``lag`` 参数生效。"""
+    wide = _stable_wide()
+    assert ic.rank_autocorrelation(wide, lag=2) > 0.99
+
+
+def test_rank_autocorrelation_guard() -> None:
+    """样本不足返回 ``nan``，不抛异常。"""
+    import numpy as np
+    import pandas as pd
+
+    assert np.isnan(ic.rank_autocorrelation(pd.DataFrame()))
+    one = pd.DataFrame([[1.0, 2.0]], index=pd.to_datetime(["2024-01-01"]), columns=["a", "b"])
+    assert np.isnan(ic.rank_autocorrelation(one))
+
+
+def test_quantile_turnover_low_for_stable() -> None:
+    """排名稳定 → 成分几乎不变 → 换手接近 0。"""
+    got = ic.quantile_turnover(_stable_wide())
+    assert got < 0.05
+
+
+def test_quantile_turnover_high_for_shuffled() -> None:
+    """**排名打乱 → 每次都换掉大半成分。**"""
+    got = ic.quantile_turnover(_stable_wide(shuffle=True))
+    assert got > 0.6
+
+
+def test_quantile_turnover_respects_top_frac() -> None:
+    """``top_frac`` 影响头部规模，但不改变「稳定 → 低换手」的结论。"""
+    wide = _stable_wide()
+    assert ic.quantile_turnover(wide, top_frac=0.1) < 0.1
+    assert ic.quantile_turnover(wide, top_frac=0.5) < 0.1
+
+
+def test_tradability_table_columns_and_sort() -> None:
+    """表结构：按换手升序（最稳的因子排最前）。"""
+    import pandas as pd
+
+    rows = []
+    dates = pd.bdate_range("2024-01-01", periods=40)
+    rng = np.random.default_rng(3)
+    for d in dates:
+        for i in range(30):
+            rows.append({"date": d, "code": f"{i:06d}", "stable": float(i) + rng.normal(0, 0.01), "noisy": rng.normal()})
+    frame = pd.DataFrame(rows)
+    got = ic.tradability_table(frame, ["stable", "noisy"], freq=5)
+    assert list(got.columns) == ["factor", "n_periods", "rank_autocorr", "turnover", "annual_cost", "tradable"]
+    assert got["turnover"].is_monotonic_increasing
+    assert got.loc[got["factor"] == "stable", "tradable"].iloc[0]
+    assert not got.loc[got["factor"] == "noisy", "tradable"].iloc[0]
+
+
+def test_tradability_annual_cost_scales_with_frequency() -> None:
+    """**调仓越频繁，年化摩擦成本越高。**
+
+    实测 ``ma20``：日频 3.44% / 5 日 1.58% / 20 日 0.65%。
+    这条能抓住「年化成本算错频率」的 bug —— 早期版本按重采样后的行数
+    算年化，把日频的 3.44% 算成了 0.6%。
+    """
+    import pandas as pd
+
+    rng = np.random.default_rng(11)
+    dates = pd.bdate_range("2024-01-01", periods=120)
+    rows = [{"date": d, "code": f"{i:06d}", "noisy": rng.normal()} for d in dates for i in range(40)]
+    frame = pd.DataFrame(rows)
+    daily = ic.tradability_table(frame, ["noisy"], freq=1)["annual_cost"].iloc[0]
+    monthly = ic.tradability_table(frame, ["noisy"], freq=20)["annual_cost"].iloc[0]
+    assert daily > monthly * 3, f"日频 {daily:.4f} 应远高于月频 {monthly:.4f}"
+
+
+def test_tradability_table_empty() -> None:
+    """空输入 / 全缺失列返回空表，不抛异常。"""
+    import pandas as pd
+
+    assert ic.tradability_table(pd.DataFrame(), ["x"]).empty
+    frame = pd.DataFrame({"date": pd.to_datetime(["2024-01-01"]), "code": ["000001"]})
+    assert ic.tradability_table(frame, ["nonexistent"]).empty

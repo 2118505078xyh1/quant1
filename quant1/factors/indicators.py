@@ -104,7 +104,7 @@ def standardize_columns(frame: pd.DataFrame) -> pd.DataFrame:
         frame: 原始表（可能是 ``Open``/``Close``，也可能是 ``hfq_open``）。
 
     Returns:
-        pd.DataFrame: 列名标准化后的副本。
+        pd.DataFrame: 列名标准化后的副本。只保留**一套**价格列。
 
     Raises:
         ValueError: 缺少必需列。
@@ -112,25 +112,53 @@ def standardize_columns(frame: pd.DataFrame) -> pd.DataFrame:
     Note:
         旧项目要求调用方先调 ``standardize_dataframe``。现在合并进来 ——
         少一步手工操作就少一类「忘了标准化导致 KeyError」的 bug。
+
+        **原始价与复权价同名时必须只留一套，不能两套都映射成 ``open``。**
+        宽表 ``stocks_data_all`` 同时有 ``open`` 与 ``hfq_open``，早前的实现
+        会重命名出**两个** ``open`` 列，于是
+        ``work["sma_5"] = close.rolling(...)``  抛
+        ``ValueError: Cannot set a DataFrame with multiple columns to the
+        single column sma_5`` —— 报错信息指向指标赋值，根因却在列名映射，
+        很难一眼看出。
+
+        **优先取原始列**（``open``），复权列只在原始列缺失时当回退。
+        这保留了旧项目的口径 —— 旧实现把 ``open`` 重命名成 CamelCase
+        ``Open``，而 ``hfq_open`` 不在重命名表里所以保持原名，两者本就
+        不会撞名；指标算的是**不复权价**。改成一律取复权价会让
+        ``sma_5`` 等 33 列与旧项目差 **1.3e4** 量级（601519 实测）——
+        那不是精度问题，是换了一套价格。
     """
     work = frame.copy()
-    rename = {}
+    # 第一遍：为每个逻辑列选源列名。**原始列优先**，复权列只在没有原始列时当回退。
+    chosen: dict[str, str] = {}
+    extra: dict[str, str] = {}
     for col in work.columns:
         low = str(col).lower()
-        # hfq_open -> open（复权列也可直接当输入）
+        if low == "turnover":
+            extra["turnover"] = col
+            continue
         for base in REQUIRED_COLUMNS:
-            if low == base or low == f"hfq_{base}":
-                rename[col] = base
+            if low == base and base not in chosen:
+                chosen[base] = col
                 break
-        else:
-            # 保留 turnover（换手率来自数据源）
-            if low == "turnover":
-                rename[col] = "turnover"
-    work = work.rename(columns=rename)
-    missing = [c for c in REQUIRED_COLUMNS if c not in work.columns]
+    for col in work.columns:
+        low = str(col).lower()
+        for base in REQUIRED_COLUMNS:
+            if low == f"hfq_{base}" and base not in chosen:
+                chosen[base] = col
+                break
+    missing = [c for c in REQUIRED_COLUMNS if c not in chosen]
     if missing:
         raise ValueError(f"缺少必需列 {missing}；实际列 {list(frame.columns)[:12]}")
-    return work
+    # 第二遍：按位置顺序重建，避免重命名后再 drop 走到重名列的歧义。
+    keep = set(chosen.values())
+    rename = {src: base for base, src in chosen.items()}
+    cols = [c for c in work.columns if c in keep]
+    out = work.loc[:, cols].rename(columns=rename)
+    for base, src in extra.items():
+        if src not in out.columns and src in work.columns:
+            out[base] = work[src].to_numpy()
+    return out
 
 
 def normalize_params(overrides: dict[str, Any] | None = None) -> dict[str, Any]:

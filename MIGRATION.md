@@ -136,7 +136,7 @@
 | `[x]` | `composite_on_screen.py` | 515 | `factors/composite_backtest.py` | 组合回测（并入合成层） |
 | `[x]` | `multi_factor_vs_ndx.py` 核心 | 576 | `metrics/research.py` | CAPM 归因（算法逐位一致） |
 | `[x]` | `param_sweep.py` | 410 | `scripts/sweep.py` | 参数扫描（22 项对照 + 真库 42 行逐位一致） |
-| `[ ]` | `weekly_holding_compare.py` | 679 | `scripts/weekly.py` | 周度对比 |
+| `[x]` | `weekly_holding_compare.py` | 679 | `scripts/weekly.py` | 周度对比（35 项 + 真库 12 组合） |
 | `[x]` | `value_filter_experiment.py` | 318 | `scripts/value_filter.py` | 价值过滤（merge_asof 防前视） |
 | `[x]` | `backfill_gap.py` | 222 | `scripts/screen.py` | 补缺（并入 screen） |
 | `[x]` | `clean_outputs.py` | 89 | `scripts/screen.py` | 清理（并入 screen） |
@@ -147,11 +147,11 @@
 
 | 状态 | 旧文件 | 行数 | 新文件 | 说明 |
 |---|---|---|---|---|
-| `[ ]` | `server.py` | 445 | `web/server.py` | FastAPI |
-| `[ ]` | `job_manager.py` | 198 | `web/jobs.py` | 任务管理 |
-| `[ ]` | `job_tasks.py` | 305 | `web/tasks.py` | 任务定义 |
-| `[ ]` | `table_payload.py` | 166 | `web/payload.py` | 表格序列化 |
-| `[ ]` | `__main__.py` | 62 | `web/__main__.py` | 启动入口 |
+| `[x]` | `server.py` | 445 | `web/server.py` | FastAPI（路由 + 依赖校验） |
+| `[x]` | `job_manager.py` | 198 | `web/jobs.py` | 任务管理（修 2 处状态机缺陷） |
+| `[x]` | `job_tasks.py` | 305 | `web/tasks.py` | 任务定义（含 6 类 handler） |
+| `[x]` | `table_payload.py` | 166 | `web/payload.py` | 表格序列化（44 项逐值一致） |
+| `[x]` | `__main__.py` | 62 | `web/__main__.py` | 启动入口 |
 
 ## 第十批：工具（顶层）
 
@@ -176,13 +176,12 @@
 
 ## 当前进度
 
-- 已完成：**81 / 109 个文件**（另 2 个有意删除）
-- 行数：**32,669 / 36,158**（90.4%）
-- 测试：**1,524 个通过**（`-m 'not network'`），13 个网络测试跳过
+- 已完成：**87 / 109 个文件**（另 2 个有意删除）
+- 行数：**34,524 / 36,158**（95.5%）
+- 测试：**1,616 个通过**（`-m 'not network'`），14 个网络测试跳过
 - 对照测试：见 `tests/test_by_code_calc.py` / `test_dashboard.py` /
   `test_etf.py` / `test_zoo.py` / `test_pipeline.py` 的模块 docstring
   （每组都标了实测差异）
 - 新项目实际代码：78 个文件 / 35,000 行（含新增拆分与增强）
-- 下一步：脚本层（`weekly.py` 679）/
-  Web 层（5 个文件 1,176 行）/
-  `cerebro.py` 剩余
+- 下一步：`backtest/cerebro_numba.py`（476）/ `backtest/data_handler.py`（264）/
+  两个可能标 `[-]`

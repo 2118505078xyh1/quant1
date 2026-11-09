@@ -54,6 +54,50 @@ class TestStandardizeColumns:
         with pytest.raises(ValueError, match="缺少必需列"):
             ind.standardize_columns(frame)
 
+    def test_raw_and_hfq_do_not_collide(self):
+        """**回归测试**：同时有原始列与复权列时不能重命名出重复列。
+
+        宽表 ``stocks_data_all`` 同时有 ``open`` 与 ``hfq_open``。早前的
+        实现把两者都映射成 ``open``，重命名出 2 个 ``open`` 列，于是
+        ``work["sma_5"] = close.rolling(...)`` 抛
+        ``ValueError: Cannot set a DataFrame with multiple columns to the
+        single column sma_5`` —— 报错指向指标赋值，根因在列名映射。
+        """
+        frame = pd.DataFrame(
+            {
+                "date": pd.bdate_range("2024-01-01", periods=12),
+                "open": np.linspace(10, 11, 12),
+                "high": np.linspace(10.5, 11.5, 12),
+                "low": np.linspace(9.5, 10.5, 12),
+                "close": np.linspace(10.2, 11.2, 12),
+                "volume": np.full(12, 1000),
+            }
+        )
+        for c in ("open", "high", "low", "close"):
+            frame[f"hfq_{c}"] = frame[c] * 2.0
+        out = ind.standardize_columns(frame)
+        assert list(out.columns).count("open") == 1
+        assert list(out.columns).count("close") == 1
+        # 原始列优先（与旧项目口径一致：指标算不复权价）
+        assert out["close"].tolist() == frame["close"].tolist()
+        # 关键：能真的算完指标，不抛重复列错误
+        assert "sma_5" in ind.calculate_indicators(frame).columns
+
+    def test_hfq_fallback_when_no_raw(self):
+        """只有复权列时回退到复权列，不报「缺少必需列」。"""
+        frame = pd.DataFrame(
+            {
+                "hfq_open": np.linspace(10, 11, 12),
+                "hfq_high": np.linspace(10.5, 11.5, 12),
+                "hfq_low": np.linspace(9.5, 10.5, 12),
+                "hfq_close": np.linspace(10.2, 11.2, 12),
+                "volume": np.full(12, 1000),
+            }
+        )
+        out = ind.standardize_columns(frame)
+        assert set(ind.REQUIRED_COLUMNS) <= set(out.columns)
+        assert out["close"].tolist() == frame["hfq_close"].tolist()
+
     def test_keeps_turnover(self):
         frame = _ohlcv(10)
         frame["turnover"] = 0.01

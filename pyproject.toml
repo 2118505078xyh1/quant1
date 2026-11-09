@@ -11,6 +11,12 @@ dependencies = ["pandas>=2.0", "numpy>=1.24", "duckdb>=1.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "ruff", "black", "isort"]
+# Web 层（HTTP 接口）。装 ``pip install -e ".[web]"``。
+#
+# 与计算层严格分开：计算层要能被 CLI 与测试直接调用，不该依赖任何 web
+# 框架。反过来 web 层也不出现任何回测/因子算法 —— 否则「界面显示 8%、
+# 脚本算出 12%」这类分歧会重新出现。
+web = ["fastapi>=0.110", "uvicorn>=0.27"]
 
 [tool.setuptools.packages.find]
 include = ["quant1*"]

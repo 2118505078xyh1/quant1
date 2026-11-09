@@ -5,9 +5,9 @@
 
 | 指标 | 数值 |
 |---|---|
-| 迁移进度 | **81 / 109 个文件**（另 2 个有意删除），约 32,669 / 36,158 行（**90.4%**） |
+| 迁移进度 | **87 / 109 个文件**（另 2 个有意删除），约 34,524 / 36,158 行（**95.5%**） |
 | 代码规模 | 83 个文件 / 36,900 行（不含测试；测试 33 个文件 / 16,900 行） |
-| 测试 | **1,524 passed** + 13 network（`pytest -m network` 单独跑） |
+| 测试 | **1,616 passed** + 14 network（`pytest -m network` 单独跑） |
 | 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
 
 进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
@@ -97,7 +97,14 @@ quant1/
 │   ├── screen.py         粗筛 IC / 补缺 / 清理 / 导出（4 脚本合并）
 │   ├── value_filter.py   价值过滤 + 多因子对比实验
 │   ├── etf.py            ETF 六类组合（回测/风险平价/仓位/聚类）
-│   └── sweep.py          参数扫描（含公平对照，揭示短样本假象）
+│   ├── sweep.py          参数扫描（含公平对照，揭示短样本假象）
+│   └── weekly.py         周线四方案对照（共用同一撮合内核）
+├── web/                  HTTP 接口（可选依赖，计算层不依赖 web 框架）
+│   ├── jobs.py           任务状态机（状态最后赋值，序列化 NaT→None）
+│   ├── tasks.py          6 类 handler（只调既有函数，不实现算法）
+│   ├── payload.py        pandas → JSON（表格/序列/IC 结果三种形状）
+│   ├── server.py         FastAPI 路由 + 参数校验
+│   └── __main__.py       启动入口（默认绑 127.0.0.1）
 └── metrics/
     ├── performance.py    全套绩效（口径写死）
     ├── attribution.py    年度归因 + 滚动窗口
@@ -294,6 +301,8 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 财务贴取 | 87,027 行 / 2,366 只 maxdiff **0**；`merge_asof` 无前视（2023-01-10 无财报） |
 | 参数扫描 | 网格/汇总/分档 22 项全一致；真库 3 只 × 14 组合 42 行**逐位一致** |
 | 纳指基准 | 解析/区间/年化公式逐项对照（网络测试单独跑） |
+| 周度四方案 | 35 项工具逐位一致；真库 116 只 / 969 天：12 组合年化差 ≤ **2.78e-08** |
+| Web 序列化 | `jsonable` 19 类 / `frame_payload` / `series_payload`（含抽稀）44 项一致 |
 
 ## 迁移中发现并修复的 bug
 
@@ -335,6 +344,8 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 32 | `scatter_groupby_rolling` 位置层是 object 数组时直接索引 | `IndexError: arrays used as indices must be of integer type`，看不出是索引类型问题 |
 | 33 | `disclosure_deadline` 对非标准报告期静默回退到「+4 个月」 | `2024-11-30 + 4 月` 得 `2025-03-30`（11-31 不存在触发月末调整），比真年报截止日早 31 天，**财报未披露就被当已披露** |
 | 34 | 价格列漏了 `astype(float).round(3)` | 库里价格是 DuckDB **FLOAT（float32）**，`5.31` 读出来是 `5.309999942779541`。旧项目三个引擎都有这步，新项目漏了 → 601898/DMA(2,23)/2020-2024 净值差 **3.72e-07**（曾被误归因为「float32 上限」）。补上后 maxdiff 恰好 **0.0** |
+| 35 | `standardize_columns` 把 `open` 与 `hfq_open` **都**映射成 `open` | 宽表两列同名 → `work["sma_5"] = close.rolling(...)` 抛 `ValueError: Cannot set a DataFrame with multiple columns to the single column sma_5`，报错指向指标赋值、根因在列名映射。修后 33 列指标 maxdiff **0.0**、NaN 位置全一致 |
+| 36 | `jsonable` 不认 `pd.NaT` | `NaT` 不是 `pd.Timestamp` 实例（MRO 是 `NaTType → datetime.datetime`），落到末尾 `str(value)` 变成字面量字符串 `"NaT"`，前端显示 "NaT" 而非空，且无报错线索 |
 
 ## 为什么不迁移两个文件
 
@@ -373,7 +384,7 @@ MIGRATION.md 里标 `[-]`：
 
 ```bash
 export PYTHONIOENCODING=utf-8      # Windows 控制台必须
-python -m pytest                    # 1,524 passed（默认跳过 network）
+python -m pytest                    # 1,616 passed（默认跳过 network）
 python -m pytest -m network         # 跑需要真实网络的测试
 python -m ruff check . && python -m black --check .
 ```

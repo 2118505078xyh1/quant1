@@ -104,12 +104,22 @@ class WalkForwardEngine:
         sizer: 仓位控制器。
         n_hold: 目标持仓数（仅用于报告；实际由 ``sizer`` 决定）。
         warmup: 首次调仓前需要的交易日数（给因子预热）。
+        adjusted: 持有期估值是否用复权价。默认 ``True``（含分红再投资），
+            与 :mod:`quant1.backtest.price_basis` 的口径一致。设为 ``False``
+            时成交价与估值价都用原始列 —— 只在「复权列不可用」或「要与
+            不复权历史结果对照」时使用。
 
     Note:
         **调仓时点**：用 :meth:`rebalance_dates` 按自然月整数分组算，
         不使用 pandas 的 period 别名 —— 旧项目踩过坑：``to_period("6M")``
         里的 ``M`` 是**月**，「半年」被静默变成「每月」；``to_period("3Q")``
         退化成 ``2Q``。两个别名都不报错，只是数字悄悄变了。
+
+        **成交永远用不复权价，估值用复权价。** 股数是按真实报价成交的
+        （一手 100 股就是真实股价 × 100），而绝对收益必须包含分红送转。
+        两者混用时必须用**买入日的复权因子**折算，只计持有期内的复权涨跌
+        —— 直接把全部 ``hfq_close`` 当成持仓市值会把买入之前的历史复权
+        因子也算进来，实测 000001 上放大 **154 倍**。
     """
 
     def __init__(
@@ -120,6 +130,7 @@ class WalkForwardEngine:
         sizer: PositionSizer | None = None,
         n_hold: int = 3,
         warmup: int = 250,
+        adjusted: bool = True,
     ) -> None:
         """保存配置。"""
         self.rule = rule
@@ -128,7 +139,71 @@ class WalkForwardEngine:
         self.sizer = sizer or TopN(n=n_hold)
         self.n_hold = int(n_hold)
         self.warmup = int(warmup)
+        self.adjusted = bool(adjusted)
         self.exchange = Exchange(rule, cost)
+
+    @staticmethod
+    def _mark_to_market(adjusted: dict[str, float], prices: dict[str, float]) -> float:
+        """持仓市值（复权口径）。
+
+        Args:
+            adjusted: ``{code: 调整后股数}``。调整后股数 = ``Σ 真实股数/买入日因子``。
+            prices: ``{code: 当日复权收盘价}``。
+
+        Returns:
+            float: 持仓市值。价格缺失的标的按 0 计（与旧实现一致 ——
+            停牌股没有当日价时不重估，而不是当成归零的现金流）。
+
+        Note:
+            **为什么存「调整后股数」而不是「真实股数 + 买入日因子」。**
+            市值 = ``Σ 真实股数 × 复权价 / 买入日因子``，把
+            ``A = Σ 真实股数 / 买入日因子`` 提出来就得到 ``A × 复权价``
+            —— 与分成几批买入、每批因子是多少**完全无关**。
+
+            这是必要的：跌停卖不掉、下一期又买入同一标的时，两批的
+            买入日因子不同。用单一的 ``basis`` 只能记住其中一批，
+            另一批的持有期收益就会算错。
+        """
+        total = 0.0
+        for code, units in adjusted.items():
+            price = prices.get(code, float("nan"))
+            if price != price:
+                continue
+            total += float(units) * float(price)
+        return total
+
+    @staticmethod
+    def _price_at(prices: pd.DataFrame, date: object, code: str) -> float:
+        """取某标的在某日的价格；取不到时返回 ``nan``。"""
+        if date in prices.index and code in prices.columns:
+            return float(prices.at[date, code])
+        return float("nan")
+
+    @staticmethod
+    def _factor_at(factors: pd.DataFrame, date: object, code: str) -> float:
+        """取某标的在某日的复权因子；取不到时返回 ``1.0``（视为不复权）。
+
+        Args:
+            factors: 因子宽表（``hfq_close / close``）。
+            date: 交易日。
+            code: 标的代码。
+
+        Returns:
+            float: 正数因子；缺失、NaN 或非正数一律退回 ``1.0``。
+
+        Note:
+            退回 1.0 而不是 ``nan``：调用方要用它做乘除，``nan`` 会把整个
+            净值污染成 ``nan``，而「按不复权处理」只是少算一点分红 ——
+            后者是可控的降级。
+        """
+        if date not in factors.index or code not in factors.columns:
+            return 1.0
+        factor = factors.at[date, code]
+        try:
+            value = float(factor)
+        except (TypeError, ValueError):
+            return 1.0
+        return value if value == value and value > 0 else 1.0
 
     # -- 调仓日 ------------------------------------------------------------
 
@@ -204,22 +279,50 @@ class WalkForwardEngine:
         points = self.rebalance_dates(all_dates, freq_months)
         points = [d for d in points if d >= all_dates[self.warmup]]
 
-        # 宽表：开盘价 / 收盘价 / 成交量 / 前收
+        # 宽表：成交价（不复权）/ 估值价（复权）/ 成交量 / 前收
+        #
+        # **必须区分「成交用价」与「估值用价」。** 股数是按**真实报价**
+        # 成交得来的（一手 100 股对应真实股价），而持有期收益必须包含
+        # 分红送转，只能用 ``hfq_close``。早期版本两边都直接拿 ``hfq_close``
+        # 估值却不折算成本，实测 000001 上复权因子 154 倍 →
+        # 100 万本金回测出 **2280 万 nav**，而 ``daily_nav`` 因为首日归一化
+        # 恰好掩盖了它。
         px_open = window.pivot_table(index="date", columns="code", values="open").sort_index()
         px_close = window.pivot_table(index="date", columns="code", values="close").sort_index()
         px_prev = px_close.shift(1)
         px_vol = window.pivot_table(index="date", columns="code", values="volume").sort_index()
-        px_hfq_close = window.pivot_table(index="date", columns="code", values="hfq_close").sort_index()
+        hv_col = "hfq_close" if self.adjusted and "hfq_close" in window.columns else "close"
+        px_hfq_close = window.pivot_table(index="date", columns="code", values=hv_col).sort_index()
+        # 卖出兑现用**当日复权开盘价**（成交发生在开盘），与上面同口径。
+        vo_col = "hfq_open" if self.adjusted and "hfq_open" in window.columns else "open"
+        px_hfq_open = window.pivot_table(index="date", columns="code", values=vo_col).sort_index()
+        # 复权因子：``f = hfq / raw``，同一交易日同一标的恒定。用它把
+        # 「按真实价买的股数」折算到复权口径 —— 想算的只是**持有期内**的
+        # 复权涨跌，不能把买入之前的历史复权因子也算进来。
+        #
+        # 用**开盘**口径：成交发生在开盘，买入日因子必须与成交价同一时点。
+        # 用收盘因子会让首日估值多算/少算一天。
+        raw_open_safe = px_open.replace(0.0, float("nan"))
+        px_factor = (px_hfq_open / raw_open_safe).where(lambda f: f > 0)
 
         cash = float(initial_cash)
         holdings: dict[str, int] = {}
+        #: ``{code: 调整后股数}``。等于 ``Σ 真实股数 / 买入日因子``，
+        #: 市值直接是 ``调整后股数 × 当日复权价`` —— 与批次无关。
+        units: dict[str, float] = {}
         trades: list[Trade] = []
         rows: list[dict] = []
         reject_stats: dict[str, int] = {}
         affordable_hist: list[int] = []
         daily_levels: dict[object, float] = {}
 
-        prev_date = all_dates[0]
+        # 首个区间必须从**第一次调仓日**开始，而不是数据首日。
+        # 从数据首日开始会把「06-30 才买入的持仓」拿去给 02-03 估值 ——
+        # 调仓日之前的每一天都在用未来持仓，是标准的前视。
+        first_point = points[0] if points else all_dates[-1]
+        before_first = all_dates[all_dates < first_point]
+        for dd in before_first:
+            daily_levels[dd] = float(initial_cash)
         for i, d in enumerate(points):
             # ---- 1. 打分（只能用 d 之前的数据）----
             prev_idx = all_dates.searchsorted(d) - 1
@@ -256,7 +359,40 @@ class WalkForwardEngine:
                     trade = replace(t, date=d)
                     trades.append(trade)
                     cash += trade.amount - trade.commission
-                    holdings.pop(trade.code, None)
+                    # **按复权口径兑现，差额补进现金。**
+                    #
+                    # 股数按真实报价买、成交额是真实金额；但持仓估值用的是
+                    # 「调整后股数 × 复权价」。若卖出只收 ``shares × raw_open``，
+                    # 除权除息累积的那部分收益会在换仓瞬间凭空消失 ——
+                    # 实测 8 只蓝筹 5 年差 15.8%。
+                    #
+                    # 补的金额 = 复权口径成交额 − 不复权成交额。用「调整后
+                    # 股数」表示法后，这里**不需要知道买入日的因子**，
+                    # 分批买入 / 部分成交都自动正确。不复权口径下调整后
+                    # 股数就等于真实股数，这一项恒为 0，与旧行为逐位一致。
+                    total_shares = holdings.get(trade.code, 0)
+                    raw_px = self._price_at(px_open, d, trade.code)
+                    hv_px = self._price_at(px_hfq_open, d, trade.code)
+                    held_units = float(units.get(trade.code, 0.0))
+                    sold_frac = (trade.shares / total_shares) if total_shares > 0 else 0.0
+                    sold_units = held_units * sold_frac
+                    if raw_px > 0 and hv_px == hv_px and trade.shares > 0:
+                        adjusted_proceeds = sold_units * hv_px * (trade.price / raw_px)
+                        cash += adjusted_proceeds - trade.amount
+                    # **按实际卖出股数扣减，不能整只 pop。**
+                    # 成交量上限会造成部分成交（``sell_shares < shares``），
+                    # 整只 pop 会让剩余股数凭空消失且没有现金补偿 ——
+                    # 净值直接少一块，还不报错。
+                    left_units = held_units - sold_units
+                    if left_units > 1e-9:
+                        units[trade.code] = left_units
+                    else:
+                        units.pop(trade.code, None)
+                    remaining = total_shares - trade.shares
+                    if remaining > 0:
+                        holdings[trade.code] = remaining
+                    else:
+                        holdings.pop(trade.code, None)
                 for _code, reason in failed.items():
                     reject_stats[reason.value] = reject_stats.get(reason.value, 0) + 1
 
@@ -277,21 +413,27 @@ class WalkForwardEngine:
                 trades.append(trade)
                 cash -= trade.amount + trade.commission
                 holdings[trade.code] = holdings.get(trade.code, 0) + trade.shares
+                # 调整后股数：``真实股数 / 买入日因子``。多批买入直接相加，
+                # 每批用自己的因子 —— 不需要记住「哪批是哪天买的」。
+                factor = self._factor_at(px_factor, d, trade.code)
+                units[trade.code] = units.get(trade.code, 0.0) + float(trade.shares) / factor
             for reason in hold_result.rejected.values():
                 if reason is not RejectReason.OK:
                     reject_stats[reason.value] = reject_stats.get(reason.value, 0) + 1
             affordable_hist.append(hold_result.n_affordable)
 
-            # ---- 4.5 组合权益 = 现金 + 持仓市值（收盘价）----
+            # ---- 4.5 组合权益 = 现金 + 持仓市值（复权口径）----
             # 旧实现把 ``cash`` 当净值写进 ``nav``：建仓后现金≈0，nav 看起来
             # 像「净值归零」。这里必须按调仓日收盘价重新估值。
-            equity = cash
-            for code, sh in holdings.items():
-                p = px_hfq_close.at[d, code] if d in px_hfq_close.index and code in px_hfq_close.columns else float("nan")
-                if pd.isna(p):
-                    p = px_close.at[d, code] if d in px_close.index and code in px_close.columns else float("nan")
-                if pd.notna(p):
-                    equity += sh * float(p)
+            #
+            # **估值必须用调整后股数。** 股数来自真实报价成交，市值要含
+            # 分红送转，所以用 ``Σ 股数/买入日因子 × 复权价``。直接把
+            # ``hfq_close`` 乘真实股数会把买入前的历史复权也算进来 ——
+            # 实测 000001 上放大 154 倍（100 万 → 2280 万）。
+            equity = cash + self._mark_to_market(
+                units,
+                {c: self._price_at(px_hfq_close, d, c) for c in units},
+            )
 
             rows.append(
                 {
@@ -308,26 +450,24 @@ class WalkForwardEngine:
 
             # ---- 5. 逐日净值（持有期内用收盘价漂移）----
             next_d = points[i + 1] if i + 1 < len(points) else all_dates[-1]
-            seg_dates = all_dates[(all_dates > prev_date) & (all_dates <= next_d)]
+            seg_dates = all_dates[(all_dates >= d) & (all_dates <= next_d)]
             for dd in seg_dates:
-                val = cash
-                for code, sh in holdings.items():
-                    p = px_hfq_close.at[dd, code] if dd in px_hfq_close.index and code in px_hfq_close.columns else float("nan")
-                    if pd.isna(p):
-                        p = px_close.at[dd, code] if dd in px_close.index and code in px_close.columns else float("nan")
-                    if pd.notna(p):
-                        val += sh * float(p)
-                daily_levels[dd] = val
-            prev_date = next_d
+                day_prices = {c: self._price_at(px_hfq_close, dd, c) for c in units}
+                daily_levels[dd] = cash + self._mark_to_market(units, day_prices)
 
         if not rows:
             raise ValueError("没有任何有效调仓期 —— 检查 warmup / 数据覆盖 / 打分函数")
 
         reb = pd.DataFrame(rows)
         nav = pd.Series([r["equity"] for r in rows], index=pd.DatetimeIndex([r["date"] for r in rows]))
+        # **不做首日归一化。** ``daily_levels`` 从一开始就是「现金 + 持仓
+        # 市值」的真实金额，首日若已建仓，扣掉的佣金是真实损失，不该被
+        # 归一化抹掉。归一化还会让 ``daily_nav`` 与 ``nav`` 在调仓日对不上
+        # （``nav`` 存的是真实金额，两者不同源就无法互相校验）。
+        #
+        # ``before_first`` 里的日子已经显式填成 ``initial_cash``，所以正常
+        # 情况下首值本来就是 ``initial_cash`` —— 不需要再靠归一化凑。
         daily = pd.Series(daily_levels).sort_index()
-        if not daily.empty:
-            daily = daily / daily.iloc[0] * initial_cash
 
         return BacktestResult(
             nav=nav,

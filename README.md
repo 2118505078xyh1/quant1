@@ -6,8 +6,8 @@
 | 指标 | 数值 |
 |---|---|
 | 迁移进度 | **88 / 109 个文件**（另 **3 个**有意删除），约 34,913 / 36,158 行（**96.6%**） |
-| 代码规模 | 86 个文件 / 37,295 行（不含测试；测试 48 个文件 / 18,217 行） |
-| 测试 | **1,808 passed** + 15 network（`pytest -m network` 单独跑） |
+| 代码规模 | 88 个文件 / 38,468 行（不含测试；测试 54 个文件 / 20,179 行） |
+| 测试 | **2,005 passed** + 15 network（`pytest -m network` 单独跑） |
 | 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
 
 进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
@@ -91,7 +91,7 @@ quant1/
 ├── strategy/
 │   ├── classic.py        SMA/DMA/BOLL/DONCHIAN/MACD（事件语义）
 │   ├── runner.py         注册表 + 回测流水线 + 参数网格
-│   ├── manifest.py       运行清单（git / 参数 / 数据区间 / 指标 / 产物）
+│   ├── manifest.py       运行清单（git / 参数 / 数据区间 / 指标 / 产物 / 容量 / 成本假设）
 │   ├── multi.py          批量扫描（横向/纵向，按需并行）
 │   └── examples.py       CLI 单次回测
 ├── scripts/
@@ -189,15 +189,11 @@ A 股中位价 13.30 元（1 手 1330 元）→ **整组买不进 → 净值恒�
 
 ### 4.1 TopkDropout：实测后决定**暂不实现**
 
-有观点认为「保留仍在榜的、只替换掉榜的」是净收益改善最大的一项。
-用真实库实测（2021-2025 / 300 只 / 持仓 5 只 / 万一免五）后结论相反：
-
-* 6 个月调仓一年只调 2 次，全卖全买的成本上限是 `2 × 0.07% = 0.14%/年`；
-* 高重合率因子（ROE_TTM 47%）最多省 **0.066pp/年**；
-* 策略库 8 条记录**全部是 6M 调仓**，而组合年化落后纳指 1.67pp。
-
-差 24 倍说明它不是当前瓶颈。结论与复现实验锁在
-`tests/test_rebalance_overlap.py`，**不引入未经验证的复杂度**。
+用真实库实测（2021-2025 / 300 只 / 持仓 5 只 / 万一免五）后，结论是它
+**不是当前瓶颈**：6M 调仓一年只调 2 次，全卖全买的成本上限是
+`2 × 0.07% = 0.14%/年`；高重合率因子（ROE_TTM 47%）最多省 **0.066pp/年**。
+而策略库 8 条记录全部是 6M 调仓、组合年化落后纳指 1.67pp —— 差 24 倍。
+结论与复现锁在 `tests/test_rebalance_overlap.py`，**不引入未经验证的复杂度**。
 
 ### 4.2 多因子合成 vs 纳指：双窗口**不一致**，主目标未达成
 
@@ -213,7 +209,8 @@ A 股中位价 13.30 元（1 手 1330 元）→ **整组买不进 → 净值恒�
 
 **夏普一负一正 → 判定「不一致，不可作为结论」。** 只看 2020-2025 会得出
 「夏普反超 0.047」，加上 2016-2025 就不成立 —— 全市场选股在 2020 年后
-变好了（8.41% → 15.31%），但不够跨窗口稳定。
+确实变好（8.41% → 15.31%），但不够跨窗口稳定。另：**最高分位反而最差**
+（2020-2025 group_5 7.80% vs group_4 15.31%），两端都差，代表分位取 group_4。
 
 **分组单调性真实存在**：全市场 2016-2025 五组年化 −2.27% / 10.14% /
 13.81% / 15.31% / 7.80%，中间三组单调 —— 打分有方向性信号而非噪声。
@@ -221,9 +218,18 @@ A 股中位价 13.30 元（1 手 1330 元）→ **整组买不进 → 净值恒�
 （**更差 3.55pp**），2020-2025 才是 −23.23%（好 12.33pp）。整体窗口含
 2015-2016 与 2018 的下跌，不能说「回撤全面优于纳指」。
 
-另：**最高分位反而最差**（2020-2025 group_5 7.80% vs group_4 15.31%）。
-最高分位是「动量最强/最贵」，最低分位是「跌最惨/可能有雷」，两端都差
-—— 代表分位取 group_4 而非默认 group_5。
+### 4.3 容量、价格口径与运行清单
+
+细节见 **[`docs/capacity_and_pricing.md`](docs/capacity_and_pricing.md)**：
+
+* **容量**：成交记录解析外推 `drag(C) ∝ C²`。601898/双均线/5 万上限约
+  **576 万**；`base_capital` **必须**与成交同源，混用让结论差 **90 倍**。
+* **价格口径**：成交用不复权 `open`、估值用复权 `hfq_close` 并以**买入日
+  因子**折算。混用它会让 000001 上放大 154 倍（100 万 → 2280 万 nav）。
+  8 只蓝筹 5 年：复权 803,221 vs 不复权 693,385（差 **15.8%**），后者与
+  旧行为逐位一致。内部用「调整后股数」表示持仓，分批与部分成交自动正确。
+* **运行清单**：v2 新增 `execution`（初始资金 + 成本假设）与 `capacity`；
+  指纹对 1e-6 的净值变化也敏感。
 
 ### 5. 绩效口径：写死，不给选项
 
@@ -329,10 +335,9 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 101 个 formula alpha | **101/101 逐位一致**（2 组 seed） |
 | 19 个算子 | maxdiff ≤ 4.44e-16 |
 | 时序算子对齐 | date-major 面板上与 `groupby.rolling` 逐位一致（Mean/Std/Ref/Corr/TSRank/Slope/Resi…） |
-| 运行清单 | NaN/inf → `null`，标准 JSON 可读；指纹同结果稳定、改一个点即变 |
-| 159 因子注册表 | 编号/名称/分类全一致 |
+| 运行清单 | NaN/inf → `null`，标准 JSON 可读；指纹同结果稳定、改一个点即变（v2 含 `execution` 与 `capacity`） |
+| 159 因子注册表 / 多重检验 | 编号/名称/分类全一致；60 随机 p 值阈值与拒绝集完全相同 |
 | 绩效指标 | key 完全一致，数值零差异（3 组 seed） |
-| 多重检验 | 60 随机 p 值阈值与拒绝集完全相同 |
 | 5 个经典策略 | **5/5 逐位一致**（500 bar × 3 seed） |
 | 端到端策略回测 | **7/7 逐位一致**，最大净值差 **0.0**（修复价格精度后） |
 | 趋势退出 | 4 个真实指数（hs300/hs500/hs1000/纳指100）逐位一致；空仓 30.9%/29.7%/38.1%/8.9% |
@@ -341,24 +346,21 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 策略信号 | 无未来函数 / warmup 裁剪 / 不改输入 / 事件非状态（68 项） |
 | numba 引擎等价 | 5 只 × 3 周期 = 15 组，净值 maxdiff **恰好 0.0**（对应 `lag=0`） |
 | 归因 / 策略库 | 逐位一致（max_dd 差 5.55e-17 来自求和结合律） |
-| 截面正交化 | maxdiff **0.000e+00** |
-| 截面中性化 | 行业/市值/两者/秩空间 4 组 maxdiff **0.000e+00** |
-| 组合权重 | 5 seed × 4 方法全 `array_equal` |
-| ETF 池 | 真实库 21/21；corr 40×40 maxdiff **0**；聚类 8 簇一致 |
+| 组合权重 / 正交化 / 中性化 | 5 seed × 4 方法全 `array_equal`；4 组截面变换 maxdiff **0.000e+00** |
+| ETF 池 / 组合层 | 真实库 21/21、corr 40×40 maxdiff **0**；再平衡日 7 组列表相等，走前净值 `equals` **True** |
 | 按股票滚动内核 | 28 项 maxdiff **0.000e+00**（前缀和/多周期合并/回撤） |
 | 8 基础因子 + 26 zoo | **34/34 maxdiff 0.000e+00**（3 组周期） |
 | 因子看板 | 真实库 40,548 行：造列 18 因子、IC 18×4 统计量 maxdiff **0** |
 | 多因子合成 / 走前 | 合成打分 maxdiff **0**；净值相对差 **5.9e-08**（float32 上限） |
-| ETF 组合层 | 再平衡日 7 组列表相等；净值 maxdiff ≤ **2.7e-15**；走前净值 `equals` **True** |
 | 因子动物园 | 面板 7 个数组 `array_equal`；30 个候选因子 maxdiff **0**；4 组回测逐位一致 |
-| 数据管线 | `latest_dates` 2,392 只 / `latest_finance_dates` 2,378 只 / 缺列集合全一致 |
-| 选股粗筛 | `screen_sql`/`pe_predicate`/`rank_expr` 逐字一致；894/865/697 只列表相等且可复现 |
+| 数据管线 / 选股粗筛 | `latest_dates` 2,392 只、缺列集合全一致；`screen_sql` 逐字一致，894/865/697 只列表相等 |
 | CAPM 归因 | beta/r2/t/n **逐位一致**；alpha 差异**精确等于 252/244**（年化口径统一） |
-| 财务贴取 | 87,027 行 / 2,366 只 maxdiff **0**；`merge_asof` 无前视（2023-01-10 无财报） |
+| 财务贴取 | 87,027 行 / 2,366 只 maxdiff **0**；`merge_asof` 无前视 |
 | 参数扫描 | 网格/汇总/分档 22 项全一致；真库 3 只 × 14 组合 42 行**逐位一致** |
-| 纳指基准 | 解析/区间/年化公式逐项对照（网络测试单独跑） |
-| 周度四方案 | 35 项工具逐位一致；真库 116 只 / 969 天：12 组合年化差 ≤ **2.78e-08** |
+| 纳指基准 / 周度四方案 | 解析与年化公式逐项对照；真库 116 只 / 969 天，12 组合年化差 ≤ **2.78e-08** |
 | Web 序列化 | `jsonable` 19 类 / `frame_payload` / `series_payload`（含抽稀）44 项一致 |
+| 容量外推 | 同源时上限 576 万；混用（100 万成交 + 5 万 base）退化为 6.4 万，差 **90 倍** |
+| 价格口径 / 部分成交 | 恒因子 20 倍下 `adjusted` 两口径 nav **逐值相等**；真库 8 只蓝筹 5 年差 **15.8%**；`nav`/`daily_nav` 调仓日 max diff `0.000000`；限流下 FIFO 重放持仓与 `equity` 逐日一致（旧实现丢股使净值低 **25%**） |
 
 ## 迁移中发现并修复的 bug
 
@@ -398,16 +400,18 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 30 | `detect_splits` 只用「比值落在整数比上」判折算 | **123 只标的 259 处漏修**，22 只累计收益差 >20pp（`159300` 虚高 317.8pp） |
 | 31 | `cagr` 用 `nav[-1] - 1.0` 而不是 `nav[-1]/nav[0]` | 起点非 1.0 时错得离谱：513100 收盘价序列 **61.75% vs 15.56%**（差 46.2pp） |
 | 32 | `scatter_groupby_rolling` 位置层是 object 数组时直接索引 | `IndexError: arrays used as indices must be of integer type`，看不出是索引类型问题 |
-| 33 | `disclosure_deadline` 对非标准报告期静默回退到「+4 个月」 | `2024-11-30 + 4 月` 得 `2025-03-30`（11-31 不存在触发月末调整），比真年报截止日早 31 天，**财报未披露就被当已披露** |
-| 34 | 价格列漏了 `astype(float).round(3)` | 库里价格是 DuckDB **FLOAT（float32）**，`5.31` 读出来是 `5.309999942779541`。旧项目三个引擎都有这步，新项目漏了 → 601898/DMA(2,23)/2020-2024 净值差 **3.72e-07**（曾被误归因为「float32 上限」）。补上后 maxdiff 恰好 **0.0** |
-| 35 | `standardize_columns` 把 `open` 与 `hfq_open` **都**映射成 `open` | 宽表两列同名 → `work["sma_5"] = close.rolling(...)` 抛 `ValueError: Cannot set a DataFrame with multiple columns to the single column sma_5`，报错指向指标赋值、根因在列名映射。修后 33 列指标 maxdiff **0.0**、NaN 位置全一致 |
-| 36 | `jsonable` 不认 `pd.NaT` | `NaT` 不是 `pd.Timestamp` 实例（MRO 是 `NaTType → datetime.datetime`），落到末尾 `str(value)` 变成字面量字符串 `"NaT"`，前端显示 "NaT" 而非空，且无报错线索 |
-| 37 | `fetch_delisted_codes` **根本没迁** | 新项目只有 `DelistedPool` 数据容器，抓取与缓存三个函数缺失。退市股不在当日代码池但**历史上有行情**，缺了就是幸存者偏差 —— 而这个偏差不会报错，只会让回测好看 |
+| 33 | `disclosure_deadline` 对非标准报告期静默回退到「+4 个月」 | `2024-11-30 + 4 月` 得 `2025-03-30`，比真年报截止日早 31 天，**财报未披露就被当已披露** |
+| 34 | 价格列漏了 `astype(float).round(3)` | 库里价格是 DuckDB **FLOAT**，`5.31` 读出来是 `5.309999942779541`。旧项目三个引擎都有这步 → 净值差 **3.72e-07**，补上后 maxdiff 恰好 **0.0** |
+| 35 | `standardize_columns` 把 `open` 与 `hfq_open` **都**映射成 `open` | 宽表两列同名 → `ValueError: Cannot set a DataFrame with multiple columns`，报错指向指标赋值、根因在列名映射。修后 33 列指标 maxdiff **0.0** |
+| 36 | `jsonable` 不认 `pd.NaT` | `NaT` 的 MRO 是 `NaTType → datetime.datetime`，绕过所有分支落到 `str(value)` → 前端显示字面量 `"NaT"`，无报错线索 |
+| 37 | `fetch_delisted_codes` **根本没迁** | 退市股不在当日代码池但**历史上有行情**，缺了就是幸存者偏差 —— 不报错，只会让回测好看 |
 | 38 | 退市名单空串码经 `zfill(6)` 变成 `"000000"` | 能通过「6 位数字」检查，变成一个假的退市股。改为先判非空且是数字再补零 |
-| 39 | `period=0` 直接进 `rolling(0)` | pandas 静默返回全 NaN，`dropna` 把整表清空 → 表现为「信号表是空的」，与「样本不足」现象完全一样，排查时看不出是参数问题。新增 `_require_period()` 覆盖 4 个策略 |
+| 39 | `period=0` 直接进 `rolling(0)` | pandas 静默返回全 NaN，`dropna` 清空整表 → 表现为「信号表空」，与「样本不足」现象一样。新增 `_require_period()` 覆盖 4 个策略 |
 | 40 | 时序算子按 `(code,date)` 排序后按位置写回原索引 | `DataView` 是 **date-major**，滚动值会错配到别的股票/日期，**不报错但因子完全失真**。改为保留 `_pos` 还原原始行序，并加 date-major 回归测试 |
 | 41 | `WalkForwardEngine.nav` 写的是建仓后的**残余现金** | 建仓后现金≈0，净值曲线看起来像归零。改为每次调仓日「现金 + 持仓收盘市值」 |
 | 42 | 年化基数 252 / 243 / 244 三处并存 | 同一策略换个入口夏普差 1.6%，且无法归因。统一到 `config.TRADING_DAYS_PER_YEAR = 244`，加跨模块一致性测试 |
+| 43 | `WalkForwardEngine` 用**不复权价成交、复权价估值** | 股数按真实报价买入，市值却按 `hfq_close` 计。实测 000001 复权因子 154 倍 → 100 万本金跑出 **2280 万 nav**；`daily_nav` 因首日归一化恰好掩盖。改为成交不复权 / 估值复权并以**买入日因子**折算，卖出兑现持有期收益 |
+| 44 | `daily_nav` 在首次调仓日之前用**未来持仓**估值 | 首个区间从 `all_dates[0]` 起算，却已持有 6 个月后才买入的股票，是标准前视。改为 `before_first` 填 `initial_cash` 并去掉首日归一化，使 `nav`/`daily_nav` 调仓日逐点相等 |
 
 ## 为什么不迁移三个文件
 
@@ -456,7 +460,7 @@ MIGRATION.md 里标 `[-]`：
 
 ```bash
 export PYTHONIOENCODING=utf-8      # Windows 控制台必须
-python -m pytest                    # 1,808 passed（默认跳过 network）
+python -m pytest                    # 2,005 passed（默认跳过 network）
 python -m pytest -m network         # 跑需要真实网络的测试
 python -m ruff check . && python -m black --check .
 ```
@@ -477,7 +481,7 @@ python -m ruff check . && python -m black --check .
 | 搬迁数据资产 | `bench/`（8 个基准）→ 本项目 `bench/`；股票池 parquet → `pools/` |
 | **冻结基线** | 旧实现在确定性数据上的真实输出 → `tests/baseline/`（1.4 MB），新测试靠它证明「逐位一致」 |
 | 归档历史 | 完整 git bundle（242 commits / 11 MB）→ `archives/legacy_quant_code.bundle`，已验证可恢复 |
-| 归档测试 | 75 个测试文件 / 1,272 个测试 → `docs/legacy_tests.tar.gz`（351 KB） |
+| 归档测试 | 75 个测试文件 / 1,272 个测试 → `docs/legacy_tests.tar.gz`（351 KB） + 基线生成器 `tests/baseline/_generate.py` |
 
 **决定性验证**：`PYTHONPATH` 只含本项目时（旧项目不可导入），**1,760 passed**。
 
@@ -485,11 +489,8 @@ python -m ruff check . && python -m black --check .
 
 原来有 6 处测试用 `importorskip("quant_code.*")` 调旧实现做逐位比对。删掉旧项目
 后它们会**自动 skip** —— 不失败，但「与旧项目逐位一致」这个证明链就永久断了。
-
-改成读 `tests/baseline/*.npz`（旧项目的实际输出）后：测试仍然**真跑**，
-基线是旧项目原样输出所以结论依然成立，且任何人 checkout 都能复现。
-
-覆盖：101 alpha × 2 seed / IC 序列 × 3 / 31 列技术指标 × 3 /
+改成读 `tests/baseline/*.npz`（旧项目的实际输出）后：测试仍然**真跑**，任何人
+checkout 都能复现。覆盖：101 alpha × 2 seed / IC 序列 × 3 / 31 列技术指标 × 3 /
 Bonferroni+Holm+BHY / 40 个绩效指标 × 3 / hs300 趋势退出锚点。
 
 ### 还留了什么
@@ -497,4 +498,3 @@ Bonferroni+Holm+BHY / 40 个绩效指标 × 3 / hs300 趋势退出锚点。
 * `docs/AGENT.md` —— 从旧项目 360 行规则里提炼的**硬规则与领域陷阱**
   （价格精度、未来函数、涨跌停量纲、分组选择偏差、JSON NaN……）。
 * `docs/legacy/AGENT_quant_code.md` —— 旧规则原文。
-* `tests/baseline/_generate.py` —— 基线生成器，记录每份基线的输入与 seed。

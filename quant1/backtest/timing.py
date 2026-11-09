@@ -59,6 +59,8 @@ class TimingTrade:
         commission: 佣金。
         cash_after: 成交后现金。
         impact: 冲击成本（元，仅归因；已含在成交价里）。
+        day_turnover: 标的当日成交额（元）。**仅供容量研究**
+            （:mod:`quant1.metrics.capacity`），不参与撮合。
     """
 
     date: pd.Timestamp
@@ -68,6 +70,7 @@ class TimingTrade:
     commission: float
     cash_after: float
     impact: float = 0.0
+    day_turnover: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         """转 dict。"""
@@ -286,7 +289,7 @@ def run_timing(
                 for t in filled:
                     current_cash -= t.shares * t.price + t.commission
                     shares += t.shares
-                    trades.append(TimingTrade(row.date, "buy", t.price, t.shares, t.commission, current_cash, t.impact))
+                    trades.append(TimingTrade(row.date, "buy", t.price, t.shares, t.commission, current_cash, t.impact, t.day_turnover))
 
         elif want == 0 and shares > 0:
             filled, reject_map = exchange.sell(
@@ -301,7 +304,7 @@ def run_timing(
                 for t in filled:
                     current_cash += t.shares * t.price - t.commission
                     shares -= t.shares
-                    trades.append(TimingTrade(row.date, "sell", t.price, t.shares, t.commission, current_cash, t.impact))
+                    trades.append(TimingTrade(row.date, "sell", t.price, t.shares, t.commission, current_cash, t.impact, t.day_turnover))
 
         navs.append(current_cash + shares * price_close)
         positions.append(shares)

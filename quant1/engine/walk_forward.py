@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from quant1.core.data_view import DataView
@@ -253,9 +253,10 @@ class WalkForwardEngine:
                     {c: float(vol_now.get(c, 0.0)) for c in holdings},
                 )
                 for t in sell_trades:
-                    trades.append(t)
-                    cash += t.amount - t.commission
-                    holdings.pop(t.code, None)
+                    trade = replace(t, date=d)
+                    trades.append(trade)
+                    cash += trade.amount - trade.commission
+                    holdings.pop(trade.code, None)
                 for _code, reason in failed.items():
                     reject_stats[reason.value] = reject_stats.get(reason.value, 0) + 1
 
@@ -272,9 +273,10 @@ class WalkForwardEngine:
                 cash,
             )
             for t in buy_trades:
-                trades.append(t)
-                cash -= t.amount + t.commission
-                holdings[t.code] = holdings.get(t.code, 0) + t.shares
+                trade = replace(t, date=d)
+                trades.append(trade)
+                cash -= trade.amount + trade.commission
+                holdings[trade.code] = holdings.get(trade.code, 0) + trade.shares
             for reason in hold_result.rejected.values():
                 if reason is not RejectReason.OK:
                     reject_stats[reason.value] = reject_stats.get(reason.value, 0) + 1

@@ -382,7 +382,9 @@ def timing_to_frames(result: TimingResult) -> tuple[pd.DataFrame, pd.DataFrame]:
         * ``value_df``: index 为 ``date``，含 ``strategy_value``（净值 / 初始
           资金，**基准点 1.0**）与 ``hold_value``（同期买入持有 / 初始资金）。
         * ``trade_df``: 列 ``date``/``action``/``size``/``price``/``commission``/
-          ``impact``/``pnl``。``impact`` 是冲击成本归因（已含在成交价里）。
+          ``impact``/``pnl``/``day_turnover``。``impact`` 是冲击成本归因
+          （已含在成交价里）；``day_turnover`` 是标的当日成交额，**仅供
+          容量研究**（:mod:`quant1.metrics.capacity`），不参与撮合。
 
     Note:
         ``strategy_value`` 除以**初始资金**而不是首日净值。首日若已建仓且
@@ -398,9 +400,7 @@ def timing_to_frames(result: TimingResult) -> tuple[pd.DataFrame, pd.DataFrame]:
         因此不参与任何超额收益计算。
     """
     if result.daily.empty:
-        return pd.DataFrame(columns=["strategy_value", "hold_value"]), pd.DataFrame(
-            columns=["date", "action", "size", "price", "commission", "impact", "pnl"]
-        )
+        return pd.DataFrame(columns=["strategy_value", "hold_value"]), pd.DataFrame(columns=TRADE_COLUMNS)
 
     daily = result.daily.copy()
     daily["date"] = pd.to_datetime(daily["date"])
@@ -414,7 +414,7 @@ def timing_to_frames(result: TimingResult) -> tuple[pd.DataFrame, pd.DataFrame]:
     )
 
     if not result.trades:
-        trade_df = pd.DataFrame(columns=["date", "action", "size", "price", "commission", "impact", "pnl"])
+        trade_df = pd.DataFrame(columns=TRADE_COLUMNS)
     else:
         rows: list[dict[str, Any]] = []
         # 卖出时用「卖出价 × 股数 - 佣金」减「成本价 × 股数 + 佣金」。
@@ -437,11 +437,17 @@ def timing_to_frames(result: TimingResult) -> tuple[pd.DataFrame, pd.DataFrame]:
                     "price": float(t.price),
                     "commission": float(t.commission),
                     "impact": float(t.impact),
+                    "day_turnover": float(getattr(t, "day_turnover", 0.0)),
                     "pnl": pnl,
                 }
             )
         trade_df = pd.DataFrame(rows)
     return value_df, trade_df
+
+
+#: ``trade_df`` 的列顺序。**集中的一份**，避免空表与非空表列不一致
+#: —— 下游按位置取列时会静默错位。
+TRADE_COLUMNS = ["date", "action", "size", "price", "commission", "impact", "pnl", "day_turnover"]
 
 
 @dataclass
@@ -458,6 +464,8 @@ class BacktestResult:
         params: 本次使用的策略参数。
         bench: 本次使用的基准名（``"none"`` 表示股票自身）。
         yearly: 年度归因表，由**同一条净值曲线**切分而成。
+        initial_cash: 初始资金。``None`` 表示该入口未记录。
+        cost: 成交成本假设（佣金/滑点/冲击），用于清单追溯。
     """
 
     value_df: pd.DataFrame
@@ -469,6 +477,8 @@ class BacktestResult:
     params: dict[str, Any] = field(default_factory=dict)
     bench: str = DEFAULT_BENCH
     yearly: pd.DataFrame | None = None
+    initial_cash: float | None = None
+    cost: dict[str, Any] | None = None
 
 
 def _cost_profile(buy: float, sell: float, min_commission: float | None = None) -> Any:
@@ -584,6 +594,13 @@ def run_backtest(
     # 与引擎的信号列同名。不丢的话 ``run_timing`` 内部 merge 后
     # 变成 ``signal_x``/``signal_y``，取 ``quotes["signal"]`` 直接 KeyError。
     quotes = signal_df.drop(columns=["buy", "sell", "signal"], errors="ignore")
+    # **把 ``volume`` 并回 quotes。** 策略的 ``generate_signal()`` 只返回价格与
+    # 指标列，不带成交量；而容量研究（:mod:`quant1.metrics.capacity`）需要
+    # 「当日成交额」才能算参与率。没有它 ``TimingTrade.day_turnover`` 会是
+    # ``inf``（引擎的「不限量」哨兵），容量表直接给出荒谬结论。
+    if "volume" not in quotes.columns and frame is not None and "volume" in getattr(frame, "columns", ()):
+        vol = frame[["date", "volume"]].drop_duplicates(subset=["date"])
+        quotes = quotes.merge(vol, on="date", how="left")
     # **``lag=0`` 而不是 1**：策略的信号建在 ``pre_close``（昨收）上，
     # 那根 bar 的开盘价发生在昨收之后 —— 「当根开盘成交」已经等价于 T+1。
     # 再 lag 一次就是 lag=2，实测 601898/DMA/2020-2024 每笔晚一天。
@@ -628,6 +645,15 @@ def run_backtest(
         params=dict(params),
         bench=str(bench or BENCH_NONE),
         yearly=yearly,
+        initial_cash=cash,
+        cost={
+            "name": cost.name,
+            "buy": cost.buy,
+            "sell": cost.sell,
+            "min_commission": cost.min_commission,
+            "slippage": cost.slippage,
+            "impact_coeff": cost.impact_coeff,
+        },
     )
 
 

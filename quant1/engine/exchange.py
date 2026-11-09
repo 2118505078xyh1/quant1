@@ -344,6 +344,7 @@ class Exchange:
                     amount=amount,
                     commission=comm,
                     impact=self.trade_impact(shares, raw_px, volumes.get(code, 0.0)),
+                    day_turnover=day_turnover,
                 )
             )
             spent += amount + comm
@@ -394,6 +395,7 @@ class Exchange:
                     amount=amount,
                     commission=comm,
                     impact=self.trade_impact(shares, raw_px, volumes.get(code, 0.0)),
+                    day_turnover=day_turnover,
                 )
             )
             spent += amount + comm
@@ -456,6 +458,7 @@ class Exchange:
                 failed[code] = RejectReason.VOLUME_LIMIT
             amount = sell_shares * slipped
             comm = self.cost.commission(amount, OrderSide.SELL)
+            day_turnover = float(volumes.get(code, 0.0)) * px if px == px else 0.0
             trades.append(
                 _Trade(
                     date=None,
@@ -466,6 +469,7 @@ class Exchange:
                     amount=amount,
                     commission=comm,
                     impact=self.trade_impact(sell_shares, px, volumes.get(code, 0.0)),
+                    day_turnover=day_turnover,
                 )
             )
         return trades, failed

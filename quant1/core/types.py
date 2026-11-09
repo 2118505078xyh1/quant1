@@ -215,6 +215,8 @@ class Trade:
     Attributes:
         impact: 冲击成本（元）。**仅用于归因** —— 冲击已通过成交价体现，
             ``amount`` 里已经包含它，不能再从现金里扣一次。默认 0。
+        day_turnover: 标的当日成交额（元，``成交量 × 成交价``）。默认 0，
+            表示未采集。**只用于容量研究**，不参与撮合计算。
     """
 
     date: object
@@ -225,6 +227,14 @@ class Trade:
     amount: float
     commission: float
     impact: float = 0.0
+    day_turnover: float = 0.0
+
+    @property
+    def participation(self) -> float:
+        """本笔成交占标的当日成交额的比例；成交额未知时返回 ``nan``。"""
+        if self.day_turnover <= 0:
+            return float("nan")
+        return float(self.amount) / float(self.day_turnover)
 
     @property
     def total_cost(self) -> float:

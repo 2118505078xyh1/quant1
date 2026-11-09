@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import platform
 import subprocess
@@ -33,8 +34,13 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:  # pragma: no cover
     from quant1.strategy.runner import BacktestResult
 
+logger = logging.getLogger(__name__)
+
 #: 清单格式版本。字段增删时递增，便于下游判断兼容性。
 MANIFEST_VERSION = 1
+
+#: 无法推断基准资金时的兜底（项目默认回测资金）。
+DEFAULT_CAPACITY_CAPITAL = 50_000.0
 
 #: 仓库根目录（``quant1/strategy/manifest.py`` -> 项目根）。
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -137,6 +143,111 @@ def result_fingerprint(result: BacktestResult) -> str | None:
     return hashlib.sha256(hashed.tobytes()).hexdigest()
 
 
+def _capacity_block(trade_df: Any, initial_cash: float | None = None) -> dict[str, Any] | None:
+    """从成交记录估算容量曲线（把「这个策略能做多大」写进清单）。
+
+    Args:
+        trade_df: ``BacktestResult.trade_df``。
+        initial_cash: 基准回测的初始资金；``None`` 时从成交额推断。
+
+    Returns:
+        dict | None: 容量摘要；数据不足（无成交额）时 ``None``。
+
+    Note:
+        **这是估算，不是成交模拟。** 它假设资金放大后仍买卖同一批标的、
+        同样的权重，且冲击不改变选股决策。详见
+        :mod:`quant1.metrics.capacity`。
+
+        **``initial_cash`` 必须是产生这些成交记录的那个资金。** 容量模型
+        按「资金放大 ``k`` 倍 → 参与率放大 ``k`` 倍」外推，所以基准资金与
+        成交额**必须同源**。实测混用的后果：
+
+        * 100 万跑的成交（单笔 102 万）+ 5 万基准 → 参与率虚高 20 倍，
+          算出上限 **6.4 万**（结论「已顶格」）；
+        * 5 万跑的成交（单笔 5 万）+ 5 万基准 → 参与率 0.15%，
+          算出上限 **576 万**（结论「绰绰有余」）。
+
+        同一个策略、同一段行情，**结论差 90 倍**。这也是为什么
+        ``_base_capital`` 的兜底（用单笔最大成交额）虽然粗糙，
+        至少保证了同源。
+
+        清单里只放**摘要**（最大参与率 + 几个刻度点），完整表应该由
+        调用方按需生成 —— manifest 是给人读的，不是数据文件。
+    """
+    from quant1.core.types import OrderSide, Trade
+    from quant1.metrics.capacity import CapacityModel
+
+    if trade_df is None or trade_df.empty:
+        return None
+    required = {"date", "code", "action", "size", "price", "day_turnover"}
+    if not required.issubset(trade_df.columns):
+        return None
+    if not (trade_df["day_turnover"] > 0).any():
+        return None
+
+    try:
+        trades = [
+            Trade(
+                date=row.date,
+                code=str(row.code),
+                side=OrderSide(str(row.action)),
+                shares=int(row.size),
+                price=float(row.price),
+                amount=float(row.price) * int(row.size),
+                commission=float(getattr(row, "commission", 0.0)),
+                impact=float(getattr(row, "impact", 0.0)),
+                day_turnover=float(row.day_turnover),
+            )
+            for row in trade_df.itertuples(index=False)
+        ]
+        base = float(initial_cash) if initial_cash else _base_capital(trade_df)
+        model = CapacityModel.from_trades(trades, base_capital=base, impact_coeff=0.1)
+    except (ValueError, TypeError, KeyError) as exc:
+        logger.warning("容量估算失败（%s），清单不含该块", exc)
+        return None
+
+    return {
+        "base_capital": model.base_capital,
+        "years": model.years,
+        "n_trades": model.n_trades,
+        "max_participation": _jsonable(model.max_participation),
+        "mean_participation": _jsonable(model.mean_participation),
+        # 三个常用阈值下的资金上限：拖累 0.5% / 1% / 2% 每年
+        "capital_at_drag": {f"{d:.3f}": _jsonable(model.capital_for_drag(d)) for d in (0.005, 0.01, 0.02)},
+        # **在几个具体资金规模上的年化拖累。** 这是给读者直接看的数字 ——
+        # 光有「上限」不够，因为「上限」对 base_capital 是线性的：
+        # 同一个策略用 5 万基准算出上限 6.4 万，用 100 万基准算出 572 万，
+        # 差 26 倍。列出多个刻度后，读者能自己对号入座。
+        "drag_at_capital": {f"{c:.0f}": _jsonable(model.drag(c)) for c in (50_000, 500_000, 5_000_000)},
+    }
+
+
+def _base_capital(trade_df: Any) -> float:
+    """从成交记录反推基准资金。
+
+    Args:
+        trade_df: 成交表。
+
+    Returns:
+        float: 基准资金；无法推断时返回 :data:`DEFAULT_CAPACITY_CAPITAL`。
+
+    Note:
+        **这是最后的兜底，不是首选路径。** 真实初始资金在
+        ``BacktestResult.initial_cash`` 上，:func:`_capacity_block` 优先用它。
+
+        兜底用「单笔最大成交额」近似 —— 实测 601898 上它给出 **133 万**，
+        而真实初始资金是 **5 万**，差 26 倍。容量上限对 ``base_capital`` 是
+        线性关系，所以这个误差会让结论从「6.4 万就顶格」变成
+        「883 万才顶格」—— **完全相反的可用性判断**。
+    """
+    try:
+        gross = trade_df["price"].astype(float) * trade_df["size"].astype(float)
+    except (KeyError, TypeError, ValueError):
+        return DEFAULT_CAPACITY_CAPITAL
+    peak = float(gross.max()) if len(gross) else 0.0
+    return peak if peak > 0 else DEFAULT_CAPACITY_CAPITAL
+
+
 def build_manifest(result: BacktestResult, artifacts: dict[str, str] | None = None, root: Path | None = None) -> dict[str, Any]:
     """构造运行清单。
 
@@ -168,6 +279,8 @@ def build_manifest(result: BacktestResult, artifacts: dict[str, str] | None = No
             if column in trade_df.columns:
                 trades[f"total_{column}"] = float(trade_df[column].fillna(0.0).sum())
 
+    capacity = _capacity_block(trade_df, initial_cash=getattr(result, "initial_cash", None))
+
     return {
         "manifest_version": MANIFEST_VERSION,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -177,9 +290,14 @@ def build_manifest(result: BacktestResult, artifacts: dict[str, str] | None = No
             "bench": result.bench,
             "params": _jsonable(result.params or {}),
         },
+        "execution": {
+            "initial_cash": _jsonable(result.initial_cash),
+            "cost": _jsonable(result.cost or {}),
+        },
         "metrics": _jsonable(result.metrics or {}),
         "data": data,
         "trades": trades,
+        "capacity": capacity,
         "environment": {
             "python": sys.version.split()[0],
             "platform": platform.platform(),

@@ -335,6 +335,8 @@ def test_engine_daily_nav_avoids_sharpe_inflation():
     sharp_daily = ev.evaluate(r.daily_nav).sharpe
     # 调仓点净值只有几个点，算出的夏普不可靠；不应与日频相同
     assert len(r.nav) < 5
+    # nav 必须是「现金 + 持仓市值」，不是建仓后的残余现金（后者接近 0）
+    assert r.nav.min() > 100_000, f"nav 看起来是残余现金而不是组合权益：{r.nav.to_dict()}"
     assert abs(sharp_daily) < 10, f"日频夏普不该这么离谱：{sharp_daily}"
     assert np.isfinite(sharp_daily)
 

@@ -6,8 +6,8 @@
 | 指标 | 数值 |
 |---|---|
 | 迁移进度 | **88 / 109 个文件**（另 **3 个**有意删除），约 34,913 / 36,158 行（**96.6%**） |
-| 代码规模 | 83 个文件 / 36,900 行（不含测试；测试 33 个文件 / 16,900 行） |
-| 测试 | **1,759 passed** + 15 network（`pytest -m network` 单独跑） |
+| 代码规模 | 86 个文件 / 37,295 行（不含测试；测试 48 个文件 / 18,217 行） |
+| 测试 | **1,808 passed** + 15 network（`pytest -m network` 单独跑） |
 | 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
 
 进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
@@ -40,7 +40,7 @@
 quant1/
 ├── core/
 │   ├── types.py          CostProfile / ExchangeRule / Trade / RejectReason
-│   ├── expression.py     声明式因子引擎（33 个算子，to_string 可读）
+│   ├── expression.py     声明式因子引擎（36 个表达式类，to_string 可读）
 │   └── data_view.py      带**强制时点截断**的数据视图
 ├── config.py             费率档 / 初始资金 / 印花税 / 最低佣金
 ├── data/
@@ -91,6 +91,7 @@ quant1/
 ├── strategy/
 │   ├── classic.py        SMA/DMA/BOLL/DONCHIAN/MACD（事件语义）
 │   ├── runner.py         注册表 + 回测流水线 + 参数网格
+│   ├── manifest.py       运行清单（git / 参数 / 数据区间 / 指标 / 产物）
 │   ├── multi.py          批量扫描（横向/纵向，按需并行）
 │   └── examples.py       CLI 单次回测
 ├── scripts/
@@ -180,12 +181,34 @@ A 股中位价 13.30 元（1 手 1330 元）→ **整组买不进 → 净值恒�
 上限 5%     年化 -17.43%   <- 容量幻觉在回测里就暴露
 ```
 
+**冲击成本（可选，默认关闭）**：`CostProfile.impact_coeff` 用平方律
+`coeff × (成交额 / 当日成交额)²` 计算，直接加进成交价。它和固定滑点是
+两个量级 —— 滑点与规模无关，冲击随下单占比二次增长。`impact_coeff=0`
+（默认）时与旧行为**逐位一致**；`Trade.impact` 只做归因，不再重复扣现金。
+真实标定前不要把它当精确成本，它的价值是回答「这个策略能做多大」。
+
+### 4.1 TopkDropout：实测后决定**暂不实现**
+
+有观点认为「保留仍在榜的、只替换掉榜的」是净收益改善最大的一项。
+用真实库实测（2021-2025 / 300 只 / 持仓 5 只 / 万一免五）后结论相反：
+
+* 6 个月调仓一年只调 2 次，全卖全买的成本上限是 `2 × 0.07% = 0.14%/年`；
+* 高重合率因子（ROE_TTM 47%）最多省 **0.066pp/年**；
+* 策略库 8 条记录**全部是 6M 调仓**，而组合年化落后纳指 1.67pp。
+
+差 24 倍说明它不是当前瓶颈。结论与复现实验锁在
+`tests/test_rebalance_overlap.py`，**不引入未经验证的复杂度**。
+
 ### 5. 绩效口径：写死，不给选项
 
 * 夏普**一律**扣无风险利率（旧项目有 rf=0 与 rf=2% 两个版本，同一策略
   出现过 0.931 / 0.838 两个夏普）
+* 年化基数**统一 244**（`quant1/config.TRADING_DAYS_PER_YEAR`）。旧项目
+  252/243/244 并存，同一份净值换个入口夏普就差 1.6%
 * CAGR **必须**按实际天数年化（旧项目把序列每个点当一天，5 个点的净值
   序列算出夏普 3.98）
+* 调仓点 `nav` 是**现金 + 持仓市值**，不是建仓后的残余现金（后者接近 0，
+  看起来像净值归零）
 * `safe_ratio` 按**相对量级**判退化，返回 `nan` 而不是把噪声除法结果当指标
 
 ### 6. 信号是「穿越事件」，不是「持仓状态」
@@ -215,7 +238,7 @@ result = run_backtest(
 )
 print(result.metrics["strategy_cagr"], result.metrics["strategy_sharpe"])
 print(result.yearly)          # 年度归因（prod(1+r)-1 严格等于总收益）
-save_outputs(result, "outputs/")
+save_outputs(result, "outputs/")   # 四件套：xlsx / html / png / manifest.json
 ```
 
 CLI：`python -m quant1.strategy.examples --code 601898 --short 2 --long 23`
@@ -279,6 +302,8 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | IC 全市场 | 1,557,953 行 / 2260 只 / 727 天 / 687 点 **最大差异 0**；0.54s vs 旧 0.79s（**快 32%**） |
 | 101 个 formula alpha | **101/101 逐位一致**（2 组 seed） |
 | 19 个算子 | maxdiff ≤ 4.44e-16 |
+| 时序算子对齐 | date-major 面板上与 `groupby.rolling` 逐位一致（Mean/Std/Ref/Corr/TSRank/Slope/Resi…） |
+| 运行清单 | NaN/inf → `null`，标准 JSON 可读；指纹同结果稳定、改一个点即变 |
 | 159 因子注册表 | 编号/名称/分类全一致 |
 | 绩效指标 | key 完全一致，数值零差异（3 组 seed） |
 | 多重检验 | 60 随机 p 值阈值与拒绝集完全相同 |
@@ -354,6 +379,9 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 37 | `fetch_delisted_codes` **根本没迁** | 新项目只有 `DelistedPool` 数据容器，抓取与缓存三个函数缺失。退市股不在当日代码池但**历史上有行情**，缺了就是幸存者偏差 —— 而这个偏差不会报错，只会让回测好看 |
 | 38 | 退市名单空串码经 `zfill(6)` 变成 `"000000"` | 能通过「6 位数字」检查，变成一个假的退市股。改为先判非空且是数字再补零 |
 | 39 | `period=0` 直接进 `rolling(0)` | pandas 静默返回全 NaN，`dropna` 把整表清空 → 表现为「信号表是空的」，与「样本不足」现象完全一样，排查时看不出是参数问题。新增 `_require_period()` 覆盖 4 个策略 |
+| 40 | 时序算子按 `(code,date)` 排序后按位置写回原索引 | `DataView` 是 **date-major**，滚动值会错配到别的股票/日期，**不报错但因子完全失真**。改为保留 `_pos` 还原原始行序，并加 date-major 回归测试 |
+| 41 | `WalkForwardEngine.nav` 写的是建仓后的**残余现金** | 建仓后现金≈0，净值曲线看起来像归零。改为每次调仓日「现金 + 持仓收盘市值」 |
+| 42 | 年化基数 252 / 243 / 244 三处并存 | 同一策略换个入口夏普差 1.6%，且无法归因。统一到 `config.TRADING_DAYS_PER_YEAR = 244`，加跨模块一致性测试 |
 
 ## 为什么不迁移三个文件
 
@@ -402,7 +430,7 @@ MIGRATION.md 里标 `[-]`：
 
 ```bash
 export PYTHONIOENCODING=utf-8      # Windows 控制台必须
-python -m pytest                    # 1,759 passed（默认跳过 network）
+python -m pytest                    # 1,808 passed（默认跳过 network）
 python -m pytest -m network         # 跑需要真实网络的测试
 python -m ruff check . && python -m black --check .
 ```

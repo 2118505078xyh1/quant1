@@ -43,6 +43,7 @@ __all__ = [
     "SUB_INDICATOR_NAMES",
     "TRADING_DAYS_PER_YEAR",
     "commission",
+    "default_cost_profile",
     "get_comm_profile",
     "list_comm_profiles",
 ]
@@ -163,6 +164,44 @@ def list_comm_profiles() -> list:
         list[str]: 排序后的档位名。
     """
     return sorted(COMM_PROFILES)
+
+
+def default_cost_profile(name: str, buy_comm: float | None = None, sell_comm: float | None = None):
+    """构造「默认费率 + 显式最低佣金」的成本档（**全项目唯一来源**）。
+
+    Args:
+        name: 档位名（写进报告，用于区分调用方）。
+        buy_comm: 买入费率；``None`` 用 :data:`DEFAULT_BUY_COMM`。
+        sell_comm: 卖出费率（含印花税）；``None`` 用 :data:`DEFAULT_SELL_COMM`。
+
+    Returns:
+        CostProfile: 成本档。
+
+    Note:
+        **``min_commission`` 必须显式传，不能吃 ``CostProfile`` 的字段默认。**
+        字段默认是 0（免五），而真实券商普遍 5 元起收 —— 同一策略在
+        「万三+最低5元」与「免五」下净收益差 **1.96pp**，足以让「能不能做」
+        的结论翻转。
+
+        这个函数原先在 ``factors/dashboard.py`` 与
+        ``factors/composite_backtest.py`` 各有一份**逐字相同**的实现（只差
+        ``name``），``factors/zoo.py`` 还有第三份写死默认值的版本。三份各自
+        演化就意味着「同一次回测换个入口成本口径不同」—— 而成本口径不同
+        正是旧项目 1.96pp 偏差的来源。合并到这里，调用方只传名字。
+
+    Example:
+        >>> p = default_cost_profile("dashboard")
+        >>> p.min_commission
+        5.0
+    """
+    from quant1.core.types import CostProfile
+
+    return CostProfile(
+        name=str(name),
+        buy=DEFAULT_BUY_COMM if buy_comm is None else float(buy_comm),
+        sell=DEFAULT_SELL_COMM if sell_comm is None else float(sell_comm),
+        min_commission=MIN_COMMISSION,
+    )
 
 
 def commission(amount: float, rate: float, min_commission: float = MIN_COMMISSION) -> float:

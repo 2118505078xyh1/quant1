@@ -740,11 +740,10 @@ def _metrics_from_nav(nav: np.ndarray, cash: float, turnover: float, n_rebalance
 
 
 def _cost_profile():
-    """面板回测用的费率（与 :mod:`quant1.config` 一致）。"""
-    from quant1.config import DEFAULT_BUY_COMM, DEFAULT_SELL_COMM, MIN_COMMISSION
-    from quant1.core.types import CostProfile
+    """面板回测用的费率（统一走 :func:`quant1.config.default_cost_profile`）。"""
+    from quant1.config import default_cost_profile
 
-    return CostProfile(name="zoo", buy=DEFAULT_BUY_COMM, sell=DEFAULT_SELL_COMM, min_commission=MIN_COMMISSION)
+    return default_cost_profile("zoo")
 
 
 def backtest_quantile(

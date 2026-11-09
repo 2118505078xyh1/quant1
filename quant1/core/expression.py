@@ -1005,7 +1005,73 @@ class Delta(Ref):
         return f"delta({self.child.to_string()}, {self.n})"
 
 
-class Corr(Expression):
+class _PairwiseRollingOp(Expression):
+    """两个序列的滚动二元算子基类（``Corr`` / ``Cov`` 的公共部分）。
+
+    Args:
+        left: 左序列。
+        right: 右序列。
+        window: 窗口长度。
+        min_periods: 最少有效观测；``None`` 用 ``max(2, window // 2)``。
+
+    Note:
+        ``Corr`` 与 ``Cov`` 原先各自写了一份**逐字相同**的 ``__init__``
+        （含同样的 ``window < 2`` 校验与同样的 ``min_periods`` 默认推导）。
+        两处默认值分开写，任何一处被改成 ``max(1, ...)`` 都不会报错，
+        只会让相关与协方差用不同的最小观测口径。合并到基类后只有一份。
+    """
+
+    #: 短名（用于 ``repr`` 与 ``to_string``），子类覆写。
+    op_name: str = "pair"
+
+    def __init__(self, left: Expression, right: Expression, window: int, min_periods: int | None = None) -> None:
+        """保存两侧与窗口。"""
+        if window < 2:
+            raise ValueError(f"窗口至少 2：{window}")
+        self.left = left
+        self.right = right
+        self.window = int(window)
+        self.min_periods = int(min_periods) if min_periods is not None else max(2, int(window) // 2)
+
+    def _rolling(self, a: pd.Series, b: pd.Series) -> pd.Series:
+        """子类实现：给定两条已按 code 分组的序列，返回滚动结果。"""
+        raise NotImplementedError
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动二元运算，并把结果还原到原始行序。"""
+
+        a = self.left.evaluate(view)
+        b = self.right.evaluate(view)
+        f = _grouped_frame(view, {"a": a, "b": b})
+        op = self._rolling
+
+        def _per_code(g: pd.DataFrame) -> pd.Series:
+            return op(g["a"], g["b"])
+
+        out = f.groupby("code", sort=False)[["a", "b"]].apply(_per_code)
+        out = out.reset_index(level=0, drop=True).reindex(f.index)
+        return _restore_series(out, f, view)
+
+    @property
+    def dependencies(self) -> Sequence[str]:
+        """合并两侧依赖。"""
+        return tuple(dict.fromkeys([*self.left.dependencies, *self.right.dependencies]))
+
+    @property
+    def lookback(self) -> int:
+        """窗口计入回看。"""
+        return max(self.left.lookback, self.right.lookback, self.window)
+
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"{type(self).__name__}({self.left!r}, {self.right!r}, {self.window})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"{self.op_name}({self.left.to_string()}, {self.right.to_string()}, {self.window})"
+
+
+class Corr(_PairwiseRollingOp):
     """两个序列的滚动相关系数（按 code 分组）。
 
     Args:
@@ -1015,48 +1081,14 @@ class Corr(Expression):
         min_periods: 最少有效观测。
     """
 
-    def __init__(self, left: Expression, right: Expression, window: int, min_periods: int | None = None) -> None:
-        """保存两侧与窗口。"""
-        if window < 2:
-            raise ValueError(f"窗口至少 2：{window}")
-        self.left = left
-        self.right = right
-        self.window = int(window)
-        self.min_periods = int(min_periods) if min_periods is not None else max(2, int(window) // 2)
+    op_name = "corr"
 
-    def evaluate(self, view: pd.DataFrame) -> pd.Series:
-        """按 code 分组求滚动相关，并把结果还原到原始行序。"""
-        a = self.left.evaluate(view)
-        b = self.right.evaluate(view)
-        f = _grouped_frame(view, {"a": a, "b": b})
-
-        def _corr(g: pd.DataFrame) -> pd.Series:
-            return g["a"].rolling(self.window, min_periods=self.min_periods).corr(g["b"])
-
-        out = f.groupby("code", sort=False)[["a", "b"]].apply(_corr)
-        out = out.reset_index(level=0, drop=True).reindex(f.index)
-        return _restore_series(out, f, view)
-
-    @property
-    def dependencies(self) -> Sequence[str]:
-        """合并两侧依赖。"""
-        return tuple(dict.fromkeys([*self.left.dependencies, *self.right.dependencies]))
-
-    @property
-    def lookback(self) -> int:
-        """窗口计入回看。"""
-        return max(self.left.lookback, self.right.lookback, self.window)
-
-    def __repr__(self) -> str:
-        """人类可读表示。"""
-        return f"Corr({self.left!r}, {self.right!r}, {self.window})"
-
-    def to_string(self) -> str:
-        """可读公式。"""
-        return f"corr({self.left.to_string()}, {self.right.to_string()}, {self.window})"
+    def _rolling(self, a: pd.Series, b: pd.Series) -> pd.Series:
+        """滚动相关。"""
+        return a.rolling(self.window, min_periods=self.min_periods).corr(b)
 
 
-class Cov(Expression):
+class Cov(_PairwiseRollingOp):
     """两个序列的滚动协方差（按 code 分组）。
 
     Args:
@@ -1066,45 +1098,11 @@ class Cov(Expression):
         min_periods: 最少有效观测。
     """
 
-    def __init__(self, left: Expression, right: Expression, window: int, min_periods: int | None = None) -> None:
-        """保存两侧与窗口。"""
-        if window < 2:
-            raise ValueError(f"窗口至少 2：{window}")
-        self.left = left
-        self.right = right
-        self.window = int(window)
-        self.min_periods = int(min_periods) if min_periods is not None else max(2, int(window) // 2)
+    op_name = "cov"
 
-    def evaluate(self, view: pd.DataFrame) -> pd.Series:
-        """按 code 分组求滚动协方差，并把结果还原到原始行序。"""
-        a = self.left.evaluate(view)
-        b = self.right.evaluate(view)
-        f = _grouped_frame(view, {"a": a, "b": b})
-
-        def _cov(g: pd.DataFrame) -> pd.Series:
-            return g["a"].rolling(self.window, min_periods=self.min_periods).cov(g["b"])
-
-        out = f.groupby("code", sort=False)[["a", "b"]].apply(_cov)
-        out = out.reset_index(level=0, drop=True).reindex(f.index)
-        return _restore_series(out, f, view)
-
-    @property
-    def dependencies(self) -> Sequence[str]:
-        """合并两侧依赖。"""
-        return tuple(dict.fromkeys([*self.left.dependencies, *self.right.dependencies]))
-
-    @property
-    def lookback(self) -> int:
-        """窗口计入回看。"""
-        return max(self.left.lookback, self.right.lookback, self.window)
-
-    def __repr__(self) -> str:
-        """人类可读表示。"""
-        return f"Cov({self.left!r}, {self.right!r}, {self.window})"
-
-    def to_string(self) -> str:
-        """可读公式。"""
-        return f"cov({self.left.to_string()}, {self.right.to_string()}, {self.window})"
+    def _rolling(self, a: pd.Series, b: pd.Series) -> pd.Series:
+        """滚动协方差（``ddof=1``，与 pandas 默认一致）。"""
+        return a.rolling(self.window, min_periods=self.min_periods).cov(b)
 
 
 class _CrossSectionOp(Expression):
@@ -1136,7 +1134,56 @@ class _CrossSectionOp(Expression):
         return self.child.lookback
 
 
-class ElemMax(Expression):
+class _ElemBinaryOp(Expression):
+    """**逐元素**二元算子基类（``ElemMax`` / ``ElemMin`` 的公共部分）。
+
+    Args:
+        a / b: 两个表达式。
+
+    Note:
+        两者原先各有一份逐字相同的 ``__init__`` / ``dependencies`` /
+        ``__repr__``，只有 ``np.maximum`` vs ``np.minimum`` 与 ``op_name``
+        不同。重复的代价不是行数，而是「新增一个逐元素算子时又要复制三处」。
+    """
+
+    #: 短名（用于 ``to_string``），子类覆写。
+    op_name: str = "elem"
+
+    def __init__(self, a: Expression, b: Expression) -> None:
+        """保存两侧。"""
+        self.a = a
+        self.b = b
+
+    def _combine(self, left, right):
+        """子类实现：逐元素合并。"""
+        raise NotImplementedError
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """逐元素合并。"""
+        import pandas as pd
+
+        return pd.Series(self._combine(self.a.evaluate(view), self.b.evaluate(view)), index=view.index)
+
+    @property
+    def dependencies(self) -> Sequence[str]:
+        """合并依赖。"""
+        return tuple(dict.fromkeys([*self.a.dependencies, *self.b.dependencies]))
+
+    @property
+    def lookback(self) -> int:
+        """两侧回看取大（逐元素运算不额外增加窗口）。"""
+        return max(self.a.lookback, self.b.lookback)
+
+    def __repr__(self) -> str:
+        """人类可读表示。"""
+        return f"{type(self).__name__}({self.a!r}, {self.b!r})"
+
+    def to_string(self) -> str:
+        """可读公式。"""
+        return f"{self.op_name}({self.a.to_string()}, {self.b.to_string()})"
+
+
+class ElemMax(_ElemBinaryOp):
     """**逐元素**取大（两个表达式对应位置比大小）。
 
     Args:
@@ -1149,59 +1196,25 @@ class ElemMax(Expression):
         这个问题（因为要显式传 window），但表达式风格需要区分。
     """
 
-    def __init__(self, a: Expression, b: Expression) -> None:
-        """保存两侧。"""
-        self.a = a
-        self.b = b
+    op_name = "emax"
 
-    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+    def _combine(self, left, right):
         """逐元素取大。"""
         import numpy as np
-        import pandas as pd
 
-        return pd.Series(np.maximum(self.a.evaluate(view), self.b.evaluate(view)), index=view.index)
-
-    @property
-    def dependencies(self) -> Sequence[str]:
-        """合并依赖。"""
-        return tuple(dict.fromkeys([*self.a.dependencies, *self.b.dependencies]))
-
-    def __repr__(self) -> str:
-        """人类可读表示。"""
-        return f"{type(self).__name__}({self.a!r}, {self.b!r})"
-
-    def to_string(self) -> str:
-        """可读公式。"""
-        return f"emax({self.a.to_string()}, {self.b.to_string()})"
+        return np.maximum(left, right)
 
 
-class ElemMin(Expression):
+class ElemMin(_ElemBinaryOp):
     """**逐元素**取小。"""
 
-    def __init__(self, a: Expression, b: Expression) -> None:
-        """保存两侧。"""
-        self.a = a
-        self.b = b
+    op_name = "emin"
 
-    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+    def _combine(self, left, right):
         """逐元素取小。"""
         import numpy as np
-        import pandas as pd
 
-        return pd.Series(np.minimum(self.a.evaluate(view), self.b.evaluate(view)), index=view.index)
-
-    @property
-    def dependencies(self) -> Sequence[str]:
-        """合并依赖。"""
-        return tuple(dict.fromkeys([*self.a.dependencies, *self.b.dependencies]))
-
-    def __repr__(self) -> str:
-        """人类可读表示。"""
-        return f"{type(self).__name__}({self.a!r}, {self.b!r})"
-
-    def to_string(self) -> str:
-        """可读公式。"""
-        return f"emin({self.a.to_string()}, {self.b.to_string()})"
+        return np.minimum(left, right)
 
 
 class Rank(_CrossSectionOp):

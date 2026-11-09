@@ -50,6 +50,7 @@ from quant1.factors.dashboard_specs import (
     zoo_factor_specs,
 )
 from quant1.factors.groups import GroupEngine
+from quant1.factors.ic import MIN_CROSS_SECTION as _MIN_CROSS_SECTION_FROM_IC
 from quant1.factors.ic import ic_series as _ic_series
 
 logger = logging.getLogger(__name__)
@@ -770,7 +771,11 @@ def factor_correlation(data: pd.DataFrame, specs: Sequence, method: str = "spear
 
 
 #: 单个截面至少要这么多个样本才构成「一个有效截面」。
-MIN_CROSS_SECTION = 5
+#:
+#: **唯一来源是 :data:`quant1.factors.ic.MIN_CROSS_SECTION`** —— 这里只是
+#: 重新导出。原先两处各写一个 ``5``（连注释都几乎一样），任何一处被改成 6
+#: 都不会报错，只会让「因子相关性」与「IC」用不同的最小截面口径。
+MIN_CROSS_SECTION = _MIN_CROSS_SECTION_FROM_IC
 
 
 def factor_correlation_pairs(
@@ -1040,18 +1045,12 @@ def _cost_profile(buy_comm: float | None, sell_comm: float | None):
         CostProfile: 费率配置。
 
     Note:
-        ``CostProfile`` 的字段默认是 0（免五），而旧引擎默认 5 元。
-        漏传 ``min_commission`` 会让小资金回测偏乐观 —— 实测 1.96pp。
+        实现已统一到 :func:`quant1.config.default_cost_profile` —— 这里保留
+        薄封装只是为了让既有调用点与测试不必改签名。
     """
-    from quant1.config import DEFAULT_BUY_COMM, DEFAULT_SELL_COMM, MIN_COMMISSION
-    from quant1.core.types import CostProfile
+    from quant1.config import default_cost_profile
 
-    return CostProfile(
-        name="dashboard",
-        buy=DEFAULT_BUY_COMM if buy_comm is None else float(buy_comm),
-        sell=DEFAULT_SELL_COMM if sell_comm is None else float(sell_comm),
-        min_commission=MIN_COMMISSION,
-    )
+    return default_cost_profile("dashboard", buy_comm, sell_comm)
 
 
 __all__ = [

@@ -387,16 +387,10 @@ def composite_group_backtest(
 
 
 def cost_profile(buy_comm: float | None, sell_comm: float | None):
-    """构造费率配置，**显式**补上最低佣金 —— 理由见 dashboard 里的同名函数。"""
-    from quant1.config import DEFAULT_BUY_COMM, DEFAULT_SELL_COMM, MIN_COMMISSION
-    from quant1.core.types import CostProfile
+    """构造费率配置，**显式**补上最低佣金 —— 实现见 :func:`quant1.config.default_cost_profile`。"""
+    from quant1.config import default_cost_profile
 
-    return CostProfile(
-        name="composite",
-        buy=DEFAULT_BUY_COMM if buy_comm is None else float(buy_comm),
-        sell=DEFAULT_SELL_COMM if sell_comm is None else float(sell_comm),
-        min_commission=MIN_COMMISSION,
-    )
+    return default_cost_profile("composite", buy_comm, sell_comm)
 
 
 def rolling_factor_selection(

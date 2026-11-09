@@ -81,7 +81,7 @@
 | `[x]` | `cross_section.py` | 404 | `factors/cross_section.py` | 正交化 + 中性化（逐位一致） |
 | `[ ]` | `factor_store.py` | 1040 | `factors/store.py` | 因子存储 |
 | `[ ]` | `factor_dashboard.py` | 2173 | `factors/dashboard.py` | 看板（拆分） |
-| `[ ]` | `full_market.py` | 598 | `factors/full_market.py` | 全市场扫描 |
+| `[x]` | `full_market.py` | 598 | `factors/full_market.py` | 全市场编排（协议注入 + quant1 后端，340 项对照逐位一致） |
 | `[x]` | `group_engine.py` | 813 | `factors/groups.py` | 分组回测（含涨跌停掩码） |
 | `[x]` | `portfolio_opt.py` | 338 | `factors/portfolio.py` | 4 种权重方法（逐位一致） |
 | `[ ]` | `position_sizing.py` | 389 | `engine/sizing.py` | 仓位（已迁移） |
@@ -171,8 +171,8 @@
 
 ## 当前进度
 
-- 已完成：**57 / 109 个文件**（另 2 个有意删除）
-- 已完成行数：约 18,462 / 34,657（**53.3%**）
-- 新项目实际代码：58 个文件 / 20,147 行（含新增拆分与增强）
-- 测试：**934 个通过 + 10 network 单独跑**（22 个测试文件 / 8,546 行）
+- 已完成：**58 / 109 个文件**（另 2 个有意删除）
+- 已完成行数：约 19,060 / 34,657（**55.0%**）
+- 新项目实际代码：59 个文件 / 21,166 行（含新增拆分与增强）
+- 测试：**1008 个通过 + 10 network 单独跑**（23 个测试文件 / 9,384 行）
 - 下一批：`factor_store.py` 1040（因子存储）/ `factor_dashboard.py` 2173（拆分）/ `backtest_audit.py` 276 / `score_stock.py` 244

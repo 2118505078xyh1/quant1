@@ -5,9 +5,9 @@
 
 | 指标 | 数值 |
 |---|---|
-| 迁移进度 | **57 / 109 个文件**（另 2 个有意删除），约 18,462 / 34,657 行（**53.3%**） |
-| 代码规模 | 58 个文件 / 20,147 行（不含测试；测试 22 个文件 / 8,546 行） |
-| 测试 | **934 passed** + 10 network（`pytest -m network` 单独跑） |
+| 迁移进度 | **58 / 109 个文件**（另 2 个有意删除），约 19,060 / 34,657 行（**55.0%**） |
+| 代码规模 | 59 个文件 / 21,166 行（不含测试；测试 23 个文件 / 9,384 行） |
+| 测试 | **1008 passed** + 10 network（`pytest -m network` 单独跑） |
 | 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
 
 进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
@@ -330,7 +330,7 @@ MIGRATION.md 里标 `[-]`：
 
 ```bash
 export PYTHONIOENCODING=utf-8      # Windows 控制台必须
-python -m pytest                    # 934 passed（默认跳过 network）
+python -m pytest                    # 1008 passed（默认跳过 network）
 python -m pytest -m network         # 跑需要真实网络的测试
 python -m ruff check . && python -m black --check .
 ```

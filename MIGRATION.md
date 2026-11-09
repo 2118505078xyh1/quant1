@@ -137,7 +137,7 @@
 | `[x]` | `multi_factor_vs_ndx.py` 核心 | 576 | `metrics/research.py` | CAPM 归因（算法逐位一致） |
 | `[ ]` | `param_sweep.py` | 410 | `scripts/sweep.py` | 参数扫描 |
 | `[ ]` | `weekly_holding_compare.py` | 679 | `scripts/weekly.py` | 周度对比 |
-| `[ ]` | `value_filter_experiment.py` | 318 | `scripts/value_filter.py` | 价值过滤 |
+| `[x]` | `value_filter_experiment.py` | 318 | `scripts/value_filter.py` | 价值过滤（merge_asof 防前视） |
 | `[x]` | `backfill_gap.py` | 222 | `scripts/screen.py` | 补缺（并入 screen） |
 | `[x]` | `clean_outputs.py` | 89 | `scripts/screen.py` | 清理（并入 screen） |
 | `[x]` | `etf_*.py` | 1430 | `scripts/etf.py` | 6 个脚本合并（60 项对照全一致） |
@@ -175,13 +175,13 @@
 
 ## 当前进度
 
-- 已完成：**78 / 109 个文件**（另 2 个有意删除）
-- 行数：**31,400 / 36,158**（86.8%）
-- 测试：**1,454 个通过**（`-m 'not network'`），11 个网络测试跳过
+- 已完成：**79 / 109 个文件**（另 2 个有意删除）
+- 行数：**31,718 / 36,158**（87.7%）
+- 测试：**1,478 个通过**（`-m 'not network'`），11 个网络测试跳过
 - 对照测试：见 `tests/test_by_code_calc.py` / `test_dashboard.py` /
   `test_etf.py` / `test_zoo.py` / `test_pipeline.py` 的模块 docstring
   （每组都标了实测差异）
 - 新项目实际代码：78 个文件 / 35,000 行（含新增拆分与增强）
-- 下一步：脚本层（`weekly.py` 679、`composite.py` 515、`sweep.py` 410、
-  `value_filter.py` 318）/ Web 层（5 个文件 1,176 行）/ 顶层工具
-  （`stock_code.py` 136）/ `cerebro.py` 剩余
+- 下一步：脚本层（`weekly.py` 679、`composite.py` 515、`sweep.py` 410）/
+  Web 层（5 个文件 1,176 行）/ 顶层工具（`stock_code.py` 136）/
+  `cerebro.py` 剩余

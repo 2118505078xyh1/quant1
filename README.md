@@ -5,9 +5,9 @@
 
 | 指标 | 数值 |
 |---|---|
-| 迁移进度 | **78 / 109 个文件**（另 2 个有意删除），约 31,400 / 36,158 行（**86.8%**） |
-| 代码规模 | 82 个文件 / 36,600 行（不含测试；测试 32 个文件 / 16,600 行） |
-| 测试 | **1,454 passed** + 11 network（`pytest -m network` 单独跑） |
+| 迁移进度 | **79 / 109 个文件**（另 2 个有意删除），约 31,718 / 36,158 行（**87.7%**） |
+| 代码规模 | 83 个文件 / 36,900 行（不含测试；测试 33 个文件 / 16,900 行） |
+| 测试 | **1,478 passed** + 11 network（`pytest -m network` 单独跑） |
 | 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
 
 进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
@@ -285,6 +285,7 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 数据管线 | `latest_dates` 2,392 只 / `latest_finance_dates` 2,378 只 / 缺列集合全一致 |
 | 选股粗筛 | `screen_sql`/`pe_predicate`/`rank_expr` 逐字一致；894/865/697 只列表相等且可复现 |
 | CAPM 归因 | beta/r2/t/n **逐位一致**；alpha 差异**精确等于 252/244**（年化口径统一） |
+| 财务贴取 | 87,027 行 / 2,366 只 maxdiff **0**；`merge_asof` 无前视（2023-01-10 无财报） |
 
 ## 迁移中发现并修复的 bug
 
@@ -360,7 +361,7 @@ MIGRATION.md 里标 `[-]`：
 
 ```bash
 export PYTHONIOENCODING=utf-8      # Windows 控制台必须
-python -m pytest                    # 1,454 passed（默认跳过 network）
+python -m pytest                    # 1,478 passed（默认跳过 network）
 python -m pytest -m network         # 跑需要真实网络的测试
 python -m ruff check . && python -m black --check .
 ```
@@ -374,7 +375,7 @@ python -m ruff check . && python -m black --check .
 
 下一批（见 `MIGRATION.md`）：
 
-1. 脚本层（`weekly.py` 679 / `composite.py` 515 / `sweep.py` 410 / `value_filter.py` 318）
+1. 脚本层（`weekly.py` 679 / `composite.py` 515 / `sweep.py` 410）
 2. Web 层（`server.py` 445 / `tasks.py` 305 / `jobs.py` 198 / `payload.py` 166）
 3. 顶层工具（`stock_code.py` 136）+ `backtest/cerebro.py` 剩余
 5. 脚本层（`zoo.py` 1597 / `etf.py` 1430 / `vs_benchmark.py` 576 …）

@@ -509,3 +509,80 @@ def test_empty_holdings_branch_does_not_crash() -> None:
         # 净值应始终接近初始资金（没有仓位时不该凭空变大或变小）
         assert series.max() < 1.05 * result.initial_cash
         assert series.min() > 0.95 * result.initial_cash
+
+
+def test_valuation_fast_path_is_actually_used() -> None:
+    """**快路径必须真的被走到**，否则那个分支是死代码。
+
+    持仓在两次调仓之间不变，所以 ``_build_valuation`` 只需在调仓后建一次。
+    如果 ``valuation[0] == i`` 的判断写错（比如用了 ``i+1``），快路径永远
+    不命中，性能优化静默失效 —— 数字全对、速度没变，最难发现的一类回归。
+    """
+    import numpy as np
+    import pandas as pd
+
+    from quant1.factors.groups import GroupEngine
+
+    rng = np.random.default_rng(11)
+    n_days, n_codes = 100, 30
+    dates = pd.bdate_range("2023-01-02", periods=n_days)
+    rows = []
+    px = np.full(n_codes, 10.0)
+    for d in dates:
+        px = px * (1 + rng.normal(0.0005, 0.02, n_codes))
+        sc = rng.normal(0, 1, n_codes)
+        for j in range(n_codes):
+            rows.append({"date": d, "code": f"{j:06d}", "close": px[j], "open": px[j], "hfq_close": px[j], "hfq_open": px[j], "score": sc[j]})
+    frame = pd.DataFrame(rows)
+
+    engine = GroupEngine(n_groups=3, freq=10, score_func=lambda df: df[["code", "score"]].copy())
+    engine.add_frame(frame)
+
+    # 统计 _build_valuation 被调用次数
+    calls = {"n": 0}
+    original = engine._build_valuation
+
+    def counting(*args, **kwargs):
+        calls["n"] += 1
+        return original(*args, **kwargs)
+
+    engine._build_valuation = counting
+    engine.run()
+
+    # freq=10、100 天 → 10 次调仓 → 最多 10 次重建（远小于 100 天）
+    assert calls["n"] <= 10, f"重建了 {calls['n']} 次，快路径没生效"
+    assert calls["n"] >= 1, "一次都没重建，说明调仓逻辑有问题"
+
+
+def test_valuation_survives_suspended_stock() -> None:
+    """持仓中有标的某天收盘价缺失时，该标的当天按 0 计入而不污染净值。
+
+    向量化后 ``close[idx]`` 会取到 NaN，必须用 ``np.isfinite`` 掩掉 ——
+    否则整个组合净值变 NaN，且**不会报错**，只会让绩效全变成 NaN。
+    """
+    import numpy as np
+    import pandas as pd
+
+    from quant1.factors.groups import GroupEngine
+
+    n_days, n_codes = 60, 12
+    dates = pd.bdate_range("2023-01-02", periods=n_days)
+    rows = []
+    px = np.full(n_codes, 10.0)
+    for i, d in enumerate(dates):
+        px = px * (1 + (0.001 if i % 2 else -0.001))
+        sc = np.arange(n_codes, dtype=float)
+        for j in range(n_codes):
+            close = px[j]
+            # 第 30-35 天让第一只停牌（价格缺失）
+            if j == 0 and 30 <= i <= 35:
+                close = np.nan
+            rows.append({"date": d, "code": f"{j:06d}", "close": close, "open": close, "hfq_close": close, "hfq_open": close, "score": sc[j]})
+    frame = pd.DataFrame(rows)
+
+    engine = GroupEngine(n_groups=2, freq=10, score_func=lambda df: df[["code", "score"]].copy())
+    engine.add_frame(frame)
+    result = engine.run()
+    for k in result.nav:
+        values = result.nav[k].to_numpy()
+        assert np.isfinite(values).all(), f"group_{k} 出现 NaN —— 停牌标的没被掩掉"

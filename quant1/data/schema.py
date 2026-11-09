@@ -303,6 +303,150 @@ def dedupe(con, table: str, keys: str = "date, code") -> int:
     return removed
 
 
+# --------------------------------------------------------------------------
+# 因子结果表（3 张）
+#
+# 为什么三张表而不是一张：
+#   * ``factor_report``    「每因子一行」，回测口径（spread / top_excess / g1~g5）
+#   * ``factor_ic_report`` 「每因子一行」，IC 口径（ic_std / n_periods / 置信区间）
+#   * ``factor_redundancy``「每**对**因子一行」，关系数据（keep / drop / corr）
+#
+# 硬塞进一张表会让一半列永远为空，而 ``load_factor_reports`` 按
+# ``top_excess DESC`` 排序 —— IC-only 行会全部排在末尾（top_excess 是 NULL），
+# 看起来像「这些因子很差」而不是「这些行没有回测数据」。
+# --------------------------------------------------------------------------
+
+#: 回测口径的因子评估表字段。
+FACTOR_REPORT_FIELDS: tuple = (
+    ("factor", "VARCHAR NOT NULL"),
+    ("start", "DATE NOT NULL"),
+    ("end", "DATE NOT NULL"),
+    ("train_end", "DATE"),
+    ("hold", "INTEGER NOT NULL"),
+    ("n_hold", "INTEGER NOT NULL"),
+    ("bench_cagr", "DOUBLE"),
+    ("coverage", "DOUBLE"),
+    ("ic", "DOUBLE"),
+    ("icir", "DOUBLE"),
+    ("ic_pos_ratio", "DOUBLE"),
+    ("g1_cagr", "DOUBLE"),
+    ("g5_cagr", "DOUBLE"),
+    ("spread", "DOUBLE"),
+    ("spread_median", "DOUBLE"),
+    ("top_cagr", "DOUBLE"),
+    ("top_excess", "DOUBLE"),
+    ("monotonic", "BOOLEAN"),
+    ("direction", "INTEGER"),
+    ("ic_first_half", "DOUBLE"),
+    ("ic_second_half", "DOUBLE"),
+    ("computed_at", "TIMESTAMP NOT NULL"),
+)
+
+#: 回测表的自然主键（同参数重跑先按这些列删旧行）。
+FACTOR_REPORT_KEY_COLUMNS: tuple = ("factor", "start", "end", "train_end", "hold", "n_hold")
+
+#: IC 口径的因子评估表字段。
+#:
+#: ``ci_*`` 四列**允许为空**：不带 ``--ci`` 跑出来的结果没有区间，
+#: 写成 NULL 而不是 0 —— 0 会被误读成「区间宽度为 0」。
+FACTOR_IC_FIELDS: tuple = (
+    ("factor", "VARCHAR NOT NULL"),
+    ("start", "DATE NOT NULL"),
+    ("end", "DATE NOT NULL"),
+    ("freq", "INTEGER NOT NULL"),
+    ("step", "INTEGER NOT NULL"),
+    ("top_n", "INTEGER"),
+    ("pe_min", "DOUBLE"),
+    ("pe_max", "DOUBLE"),
+    ("ic", "DOUBLE"),
+    ("ic_std", "DOUBLE"),
+    ("ic_ir", "DOUBLE"),
+    ("ic_pos_ratio", "DOUBLE"),
+    ("ci_low", "DOUBLE"),
+    ("ci_high", "DOUBLE"),
+    ("ci_width", "DOUBLE"),
+    ("ci_significant", "BOOLEAN"),
+    ("n_periods", "INTEGER"),
+    ("direction", "VARCHAR"),
+    ("validity", "VARCHAR"),
+    ("stability", "VARCHAR"),
+    ("computed_at", "TIMESTAMP NOT NULL"),
+)
+
+#: IC 表的**参数**列（不含 ``factor``）。
+#:
+#: 同参数重跑时按这些列 + 本批因子名删旧行。**不能**把 ``factor`` 放进来再
+#: 整批当一组参数传：每行因子名不同，一个统一的值删不掉任何已有行。
+FACTOR_IC_PARAM_COLUMNS: tuple = ("start", "end", "freq", "step", "top_n", "pe_min", "pe_max")
+
+#: 四个置信区间列（``save_ic_table`` 在两处引用：读旧值 / 写回）。
+FACTOR_IC_CI_COLUMNS: tuple = ("ci_low", "ci_high", "ci_width", "ci_significant")
+
+#: 因子冗余（高相关对）表字段。
+FACTOR_REDUNDANCY_FIELDS: tuple = (
+    ("keep", "VARCHAR NOT NULL"),
+    ("drop", "VARCHAR NOT NULL"),
+    ("corr", "DOUBLE NOT NULL"),
+    ("threshold", "DOUBLE NOT NULL"),
+    ("start", "DATE NOT NULL"),
+    ("end", "DATE NOT NULL"),
+    ("sample_dates", "INTEGER NOT NULL"),
+    ("computed_at", "TIMESTAMP NOT NULL"),
+)
+
+#: 冗余表的自然主键（不含 ``computed_at``）：同参数重跑覆盖旧行。
+FACTOR_REDUNDANCY_KEY_COLUMNS: tuple = ("keep", "drop", "start", "end", "sample_dates")
+
+#: 三张表名。
+TABLE_FACTOR_REPORT = "factor_report"
+TABLE_FACTOR_IC = "factor_ic_report"
+TABLE_FACTOR_REDUNDANCY = "factor_redundancy"
+
+#: SQL 关键字列名 —— 必须加双引号。
+#:
+#: ``end``/``drop`` 是 SQL 关键字。漏引号时**建表语句**会直接语法错，
+#: 而那条路径只在真正写库时才走到 —— 不碰真实库的单元测试发现不了。
+SQL_RESERVED_COLUMNS = frozenset({"end", "order", "group", "select", "drop", "from", "where"})
+
+
+def quote_ident(name: str) -> str:
+    """把列名包成 SQL 标识符（必要时加双引号）。
+
+    Args:
+        name: 列名。
+
+    Returns:
+        str: 关键字加引号，其余原样返回。
+    """
+    return f'"{name}"' if name in SQL_RESERVED_COLUMNS else name
+
+
+def ddl_factor_table(table: str, fields: tuple) -> str:
+    """生成因子结果表的建表语句。
+
+    Args:
+        table: 表名（**必须来自本模块的常量**，不接受外部输入）。
+        fields: ``((列名, SQL 类型), ...)``。
+
+    Returns:
+        str: ``CREATE TABLE IF NOT EXISTS`` 语句。
+
+    Note:
+        列名走 :func:`quote_ident`，否则 ``end``/``drop`` 会让语句语法错。
+    """
+    body = ",\n".join(f"    {quote_ident(n)} {t}" for n, t in fields)
+    return f"CREATE TABLE IF NOT EXISTS {table} (\n{body}\n)"
+
+
+#: 三张因子表的 DDL。
+DDL_FACTOR_REPORT = ddl_factor_table(TABLE_FACTOR_REPORT, FACTOR_REPORT_FIELDS)
+DDL_FACTOR_IC = ddl_factor_table(TABLE_FACTOR_IC, FACTOR_IC_FIELDS)
+DDL_FACTOR_REDUNDANCY = ddl_factor_table(TABLE_FACTOR_REDUNDANCY, FACTOR_REDUNDANCY_FIELDS)
+
+#: 因子表的 DDL 列表（供 :func:`init_schema` 统一执行）。
+ALL_FACTOR_DDL: tuple = (DDL_FACTOR_REPORT, DDL_FACTOR_IC, DDL_FACTOR_REDUNDANCY)
+
+
 __all__ = [
     "ALL_DDL",
     "BIG_TABLE_DATE_COLUMNS",
@@ -317,11 +461,28 @@ __all__ = [
     "TABLE_INDUSTRY_MAP",
     "TABLE_STOCKS",
     "TABLE_STOCKS_ALL",
+    "ALL_FACTOR_DDL",
+    "DDL_FACTOR_IC",
+    "DDL_FACTOR_REDUNDANCY",
+    "DDL_FACTOR_REPORT",
+    "FACTOR_IC_CI_COLUMNS",
+    "FACTOR_IC_FIELDS",
+    "FACTOR_IC_PARAM_COLUMNS",
+    "FACTOR_REDUNDANCY_FIELDS",
+    "FACTOR_REDUNDANCY_KEY_COLUMNS",
+    "FACTOR_REPORT_FIELDS",
+    "FACTOR_REPORT_KEY_COLUMNS",
+    "SQL_RESERVED_COLUMNS",
+    "TABLE_FACTOR_IC",
+    "TABLE_FACTOR_REDUNDANCY",
+    "TABLE_FACTOR_REPORT",
+    "ddl_factor_table",
     "ddl_finance_raw",
     "ddl_industry",
     "ddl_market",
     "dedupe",
     "has_primary_key",
+    "quote_ident",
     "ensure_columns",
     "init_schema",
     "table_exists",

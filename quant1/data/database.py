@@ -37,7 +37,11 @@ DEFAULT_DB_NAME = "quant_data.duckdb"
 #: DuckDB 连接**不是线程安全**的，所以按线程隔离。
 _readonly_cache: dict[tuple, Any] = {}
 _cache_lock = threading.Lock()
-_write_conn: Any | None = None
+#: 写连接缓存：**按路径**一个（DuckDB 同一文件只允许一个写连接）。
+#:
+#: 曾经是单例 ``_write_conn``，后果是：先连 A 库再连 B 库会**拿到 A 的连接**，
+#: 于是写入写进了错误的库，而代码看起来完全正常。测试里用临时库时必现。
+_write_conns: dict[str, Any] = {}
 _write_lock = threading.Lock()
 
 
@@ -74,18 +78,29 @@ def connect(db_path: str | None = None, read_only: bool = True):
         :func:`close_all` 收尾。旧项目的成对 API（``get_`` / ``close_``）
         漏掉 close 就锁住数据库。
 
-        写连接是**全局单例**（DuckDB 同一文件只允许一个写连接），
-        用锁串行化。
+        写连接**按路径缓存**（DuckDB 同一文件只允许一个写连接），用锁串行化。
+        **不能是单一全局变量** —— 那样先连 A 库再连 B 库会拿到 A 的连接，
+        写入静默落进错误的库。
     """
     import duckdb
 
     path = database_path(db_path)
     if not read_only:
-        global _write_conn
         with _write_lock:
-            if _write_conn is None:
-                _write_conn = duckdb.connect(path, read_only=False)
-            return _write_conn
+            con = _write_conns.get(path)
+            if con is None:
+                con = duckdb.connect(path, read_only=False)
+                _write_conns[path] = con
+            return con
+
+    # **写连接已存在时必须复用它。** DuckDB 不允许同一进程内对同一文件
+    # 同时持有只读与可写连接（``Can't open a connection to same database
+    # file with a different configuration``）。写连接一旦建立，后续所有
+    # 「读」也走它 —— 语义上完全正确（写连接当然能读），只是少了只读保护。
+    with _write_lock:
+        existing = _write_conns.get(path)
+    if existing is not None:
+        return existing
 
     key = (path, threading.get_ident())
     with _cache_lock:
@@ -107,9 +122,32 @@ def connect_memory():
     return duckdb.connect(":memory:")
 
 
+def close_readonly(db_path: str | None = None) -> None:
+    """关闭（指定路径的）只读连接缓存。
+
+    Args:
+        db_path: 只关这个路径的；``None`` 关全部只读连接。
+
+    Note:
+        **写库前必须调一次。** DuckDB 不允许同一进程内以不同配置同时打开
+        同一库文件；看板/脚本通常先建了只读连接，不放掉会在
+        **写完最后一行之后**才抛 ``ConnectionException``。
+
+        比 :func:`close_all` 温和：它不动写连接单例，也不动别的路径。
+    """
+    target = os.path.abspath(db_path) if db_path else None
+    with _cache_lock:
+        for key in list(_readonly_cache):
+            if target is not None and os.path.abspath(key[0]) != target:
+                continue
+            try:
+                _readonly_cache.pop(key).close()
+            except Exception:  # pragma: no cover
+                logger.debug("关闭只读连接失败", exc_info=True)
+
+
 def close_all() -> None:
     """关闭所有缓存的连接（测试/退出时调用）。"""
-    global _write_conn
     with _cache_lock:
         for con in _readonly_cache.values():
             try:
@@ -118,12 +156,12 @@ def close_all() -> None:
                 logger.debug("关闭只读连接失败", exc_info=True)
         _readonly_cache.clear()
     with _write_lock:
-        if _write_conn is not None:
+        for path, con in list(_write_conns.items()):
             try:
-                _write_conn.close()
+                con.close()
             except Exception:  # pragma: no cover
                 logger.debug("关闭写连接失败", exc_info=True)
-            _write_conn = None
+            _write_conns.pop(path, None)
 
 
 # ===========================================================================
@@ -494,6 +532,7 @@ __all__ = [
     "DEFAULT_DATA_DIR",
     "DEFAULT_DB_NAME",
     "close_all",
+    "close_readonly",
     "connect",
     "connect_memory",
     "database_path",

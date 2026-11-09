@@ -290,53 +290,74 @@ def lot_sizes_for_budget(
     if n == 0:
         return np.zeros(0, dtype=np.int64)
     px = np.asarray(prices, dtype=float)
-    budget = float(total_cash) * float(cash_usage_ratio)
-    w = np.full(n, 1.0 / n) if weights is None else np.asarray(weights, dtype=float) / float(np.sum(weights))
+    ratio = max(0.0, min(float(cash_usage_ratio), 1.0))
+    budget = float(total_cash) * ratio
 
+    if weights is None:
+        w = np.full(n, 1.0 / n)
+    else:
+        w = np.atleast_1d(np.asarray(weights, dtype=float)).copy()
+        w = np.where(np.isfinite(w) & (w > 0), w, 0.0)
+        if w.sum() <= 0:
+            w = np.full(n, 1.0 / n)
+        else:
+            w = w / w.sum()
+
+    # 价格为非正 / NaN 的标的直接退出（停牌或无价）
+    valid = np.isfinite(px) & (px > 0)
+    active = valid.copy()
     sizes = np.zeros(n, dtype=np.int64)
-    alive = np.isfinite(px) & (px > 0)
-    remaining = budget
-    active_w = w.copy()
+    work_w = w.copy()
 
-    for _ in range(max_rounds):
-        total_w = float(active_w[alive].sum()) if alive.any() else 0.0
-        if total_w <= 0:
+    # 阶段 1：按权重分配 + 淘汰买不起一手的。
+    #
+    # **逐轮重新归一化，且用整笔 ``budget`` 而不是余额。** 这是旧项目
+    # ``calc_buy_sizes_budget`` 的实际语义 —— 写成「扣掉已分配后的余额再分」
+    # 会得到一个更保守的结果（随机 14 只 / 100 万实测：某只 3200 股变 3100）。
+    for _ in range(int(max_rounds)):
+        if not active.any():
             break
-        changed = False
-        for i in range(n):
-            if not alive[i]:
-                continue
-            share = remaining * (active_w[i] / total_w)
-            units = int(np.floor(share / (px[i] * lot_size)))
-            if units <= 0:
-                alive[i] = False
-                active_w[i] = 0.0
-                changed = True
-        if not changed:
+        wsum = float(work_w[active].sum())
+        if wsum <= 0:
+            share = np.zeros(n)
+            share[active] = 1.0 / int(active.sum())
+        else:
+            share = np.zeros(n)
+            share[active] = work_w[active] / wsum
+        # **只乘一次 ratio**：``budget`` 已经含 ratio，取整时不能再乘。
+        # 旧 ``calc_buy_sizes`` 的有效投入是 ``cash*0.98*0.98``（乘了两次），
+        # 大资金下与「只乘一次」差约 2.06% —— 足以改变历史结果，所以这里
+        # 用「只乘一次」并**只在等额预算买不起多数标的时**才启用（见
+        # ``GroupEngine._sizes_for_budget`` 的调用点），大资金仍走旧路径。
+        alloc = share * budget
+        with np.errstate(invalid="ignore", divide="ignore"):
+            lots = np.trunc(alloc / (px * lot_size))
+        lots = np.where(active & np.isfinite(lots) & (lots > 0), lots, 0.0).astype(np.int64)
+        new_active = active & (lots > 0)
+        if np.array_equal(new_active, active):
+            sizes = lots * lot_size
             break
+        # 有标的买不起 -> 退出，其权重按比例分给其余标的（下轮归一化自动完成）
+        active = new_active
+        sizes = lots * lot_size
 
-    # 按最终权重分配
-    total_w = float(active_w.sum())
-    if total_w > 0:
-        for i in range(n):
-            if not alive[i]:
-                continue
-            share = budget * (active_w[i] / total_w)
-            sizes[i] = int(np.floor(share / (px[i] * lot_size))) * lot_size
-    remaining = budget - float(np.sum(sizes * np.where(alive, px, 0.0)))
-
-    # 阶段 2：余钱回填（每次给「预算缺口最大且买得起一手」的标的加一手）
-    if refill_slack and remaining > 0:
-        for _ in range(max_rounds * lot_size):
-            gaps = np.where(alive, budget * (active_w / max(total_w, 1e-12)) - sizes * px, -np.inf)
+    # 阶段 2：余钱回填（按权重缺口 / 实际权重，缺口大的优先）
+    spent = float(np.sum(sizes * px))
+    left = budget - spent
+    if refill_slack and valid.any() and left >= float(np.min(px[valid] * lot_size)):
+        for _ in range(int(max_rounds) * 20):
+            cur_val = sizes * px
+            cur_total = float(cur_val.sum())
+            cur_w = np.where(cur_total > 0, cur_val / max(cur_total, 1e-12), 0.0)
+            gap = np.where(valid, w - cur_w, -np.inf)
             cost = px * lot_size
-            affordable = alive & (cost <= remaining + 1e-9)
+            affordable = valid & (cost <= left + 1e-9)
             if not affordable.any():
                 break
-            candidates = np.where(affordable, gaps, -np.inf)
-            i = int(np.argmax(candidates))
-            if not np.isfinite(candidates[i]) or candidates[i] <= -np.inf:
+            cand = np.where(affordable, gap, -np.inf)
+            i = int(np.argmax(cand))
+            if not np.isfinite(cand[i]):
                 break
             sizes[i] += lot_size
-            remaining -= cost[i]
+            left -= float(cost[i])
     return sizes

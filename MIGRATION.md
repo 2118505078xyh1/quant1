@@ -69,6 +69,8 @@
 | 状态 | 旧文件 | 行数 | 新文件 | 说明 |
 |---|---|---|---|---|
 | `[x]` | `factor_calc.py` 部分 | — | `factors/library.py` | 33 个基础因子（表达式化） |
+| `[x]` | `factor_calc.py` 内核 | — | `factors/by_code.py` | 按股票滚动内核（28 项 maxdiff 0） |
+| `[x]` | `factor_calc.py` 其余 | 1240 | `factors/calc.py` | 8 基础因子 + 26 zoo（maxdiff 0） |
 | `[x]` | `etf_adjust.py` | 262 | `data/price_fix.py` | 份额折算（已增强） |
 | `[x]` | `formula_alphas.py` | 981 | `factors/alphas.py` | 101 alpha（公式体数据表） |
 | `[x]` | `formula_ops.py` | 434 | `factors/ops.py` | 19 个算子（逐位一致） |
@@ -80,7 +82,9 @@
 | `[x]` | `multiple_testing.py` | 269 | `factors/multiple_testing.py` | Bonferroni/Holm/BHY |
 | `[x]` | `cross_section.py` | 404 | `factors/cross_section.py` | 正交化 + 中性化（逐位一致） |
 | `[x]` | `factor_store.py` | 1040 | `factors/store.py` | 三张因子表（修 NaN 排序 bug） |
-| `[ ]` | `factor_dashboard.py` | 2173 | `factors/dashboard.py` | 看板（拆分） |
+| `[x]` | `factor_dashboard.py` 规格 | — | `factors/dashboard_specs.py` | 元数据/规格（145 个全一致） |
+| `[x]` | `factor_dashboard.py` 编排 | 2173 | `factors/dashboard.py` | 取数/造列/IC/相关（maxdiff 0） |
+| `[x]` | `factor_dashboard.py` 合成 | — | `factors/composite_backtest.py` | 合成/走前（净值相对差 5.9e-08） |
 | `[x]` | `full_market.py` | 598 | `factors/full_market.py` | 编排层（runner 待 dashboard） |
 | `[x]` | `group_engine.py` | 813 | `factors/groups.py` | 分组回测（含涨跌停掩码） |
 | `[x]` | `portfolio_opt.py` | 338 | `factors/portfolio.py` | 4 种权重方法（逐位一致） |
@@ -129,7 +133,7 @@
 | `[ ]` | `factor_zoo.py` | 1597 | `scripts/zoo.py` | 因子动物园 |
 | `[ ]` | `ic_on_screen.py` | 314 | `scripts/ic_screen.py` | 粗筛 IC |
 | `[ ]` | `ic_is_oos.py` | 557 | `scripts/ic_is_oos.py` | IS/OOS |
-| `[ ]` | `composite_on_screen.py` | 515 | `scripts/composite.py` | 组合回测 |
+| `[x]` | `composite_on_screen.py` | 515 | `factors/composite_backtest.py` | 组合回测（并入合成层） |
 | `[ ]` | `multi_factor_vs_ndx.py` | 576 | `scripts/vs_benchmark.py` | 对基准 |
 | `[ ]` | `param_sweep.py` | 410 | `scripts/sweep.py` | 参数扫描 |
 | `[ ]` | `weekly_holding_compare.py` | 679 | `scripts/weekly.py` | 周度对比 |
@@ -171,8 +175,11 @@
 
 ## 当前进度
 
-- 已完成：**61 / 109 个文件**（另 2 个有意删除）
-- 已完成行数：约 20,620 / 34,657（**59.5%**）
-- 新项目实际代码：64 个文件 / 23,200 行（含新增拆分与增强）
-- 测试：**1,066 个通过 + 11 network 单独跑**（25 个测试文件 / 11,200 行）
-- 下一批：`factor_dashboard.py` 2173（拆分）/ `factor_calc.py` 1240 / `formula_kernels` 已删 / 脚本层 zoo 1597
+- 已完成：**66 / 109 个文件**（另 2 个有意删除）
+- 行数：**25,601 / 36,158**（70.8%）
+- 测试：**1,166 个通过**（`-m 'not network'`），11 个网络测试跳过
+- 对照测试：见 `tests/test_by_code_calc.py` / `tests/test_dashboard.py` 的模块
+  docstring（每组都标了实测 maxdiff）
+- 新项目实际代码：74 个文件 / 30,600 行（含新增拆分与增强）
+- 下一步：`data/update_all.py` 835 / `update_finance.py` 795 / `stock_screen.py` 441
+  / 脚本层（`zoo.py` 1597、`etf.py` 1430、`vs_benchmark.py` 576 等）/ Web 层

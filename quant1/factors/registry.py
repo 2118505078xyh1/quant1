@@ -208,6 +208,83 @@ def fid_number(fid_text: str) -> int:
     return 10**9
 
 
+#: builtin 因子的公式里出现哪些原始列名，就依赖哪些列。
+#:
+#: 为什么从公式文本推断而不是手写一张表：builtin 的 ``describe`` 就是公式
+#: 体（``std(((hfq_close / delay(hfq_close, 1)) - 1), 20)``），列名已经写在
+#: 里面了。再抄一份依赖表必然分叉 —— 改公式忘了改表，这个因子就会被报成
+#: 「依赖齐全」而实际算不出来。
+_BUILTIN_COLUMN_TOKENS: tuple[str, ...] = (
+    "hfq_close",
+    "hfq_open",
+    "hfq_high",
+    "hfq_low",
+    "close",
+    "open",
+    "high",
+    "low",
+    "volume",
+    "value",
+    "turnover",
+    "outstanding_market",
+    "outstanding_shares",
+    "PB",
+    "PE",
+    "NP_YoY",
+    "REV_YoY",
+    "ROE_TTM",
+    "GPM",
+    "NPM",
+    "DAR",
+    "CFP",
+    "ROA",
+    "EPS_TTM",
+    "OCFPS_TTM",
+    "BVPS",
+    "REV_TTM",
+    "NP_TTM",
+)
+
+
+#: 101 alpha 需要的全部原始列（见 ``builtin_required`` 的同名说明）。
+ALPHA_REQUIRED_COLUMNS: tuple[str, ...] = (
+    "open",
+    "close",
+    "high",
+    "low",
+    "hfq_open",
+    "hfq_close",
+    "volume",
+    "value",
+    "outstanding_market",
+)
+
+
+def builtin_required(formula: str) -> tuple[str, ...]:
+    """从 builtin 因子的公式文本推断它依赖哪些原始列。
+
+    Args:
+        formula: 公式体。
+
+    Returns:
+        tuple[str, ...]: 依赖的原始列名（按 :data:`_BUILTIN_COLUMN_TOKENS` 顺序）。
+
+    Note:
+        **``close`` 会匹配到 ``hfq_close`` 里**，所以先查 ``hfq_*`` 再查裸名，
+        且同一个词根只算一次 —— 否则每个用 ``hfq_close`` 的因子都会被额外
+        报成依赖 ``close``，而 ``missing_metadata_dependencies`` 会对一个
+        其实不存在的缺失反复告警。
+    """
+    found: list[str] = []
+    remaining = formula
+    for token in _BUILTIN_COLUMN_TOKENS:
+        if token in remaining:
+            found.append(token)
+            # 把这个 token 从待查文本里挖掉，避免 ``close`` 命中 ``hfq_close``。
+            remaining = remaining.replace(token, "@@SEEN@@")
+    return tuple(sorted(found))
+
+
 def _builtin_defs() -> list[FactorDef]:
     """从 :mod:`quant1.factors.library` 构造基础因子定义。"""
     from quant1.factors import library as lib
@@ -224,6 +301,9 @@ def _builtin_defs() -> list[FactorDef]:
                 direction=direction if direction in (-1, 0, 1) else 0,
                 describe=_describe(name),
                 source="builtin",
+                # 依赖列从公式文本推断 —— 公式里就写着 ``hfq_close`` 等列名，
+                # 再抄一张表必然分叉。
+                required=builtin_required(_describe(name)),
             )
         )
     return out
@@ -281,6 +361,11 @@ def _alpha_defs(start_index: int) -> list[FactorDef]:
                 source="formula",
                 alpha_no=num,
                 basis=basis,
+                # alpha 公式合起来用到整套行情列，**无法按公式拆依赖**：
+                # 拆了就要维护 101 条依赖声明，改公式时必漏。空元组会让
+                # ``missing_metadata_dependencies`` 把全部 alpha 报成「依赖齐全」，
+                # 而它们实际缺 high/low 时一行都算不出来。
+                required=ALPHA_REQUIRED_COLUMNS,
             )
         )
     return out
@@ -327,22 +412,36 @@ def classify_alpha(formula: str) -> tuple[str, str]:
     def has(*words: str) -> bool:
         return any(w in text for w in words)
 
-    if has("indneutralize"):
+    # ``_ind(`` 是本项目对 ``indneutralize`` 的简写（见 ``alphas._build_namespace``）。
+    # **两个都要认**：公式体为省字写成了 ``_ind(x, p)``，只匹配原文会让 18 个
+    # 行业中性 alpha 全部落到后面的规则里 —— 实测 22 个 alpha 类别判错，
+    # 其中 ``Alpha#48`` 被判成「动量」、17 个被判成「量价」。
+    if has("indneutralize", "_ind("):
         return "行业中性", "含 indneutralize（论文的 IndClass）"
     if has("volume", "adv") and has("correlation", "covariance", "decay_linear", "ts_rank"):
         return "量价", "成交量/成交额进入滚动相关或加权"
     if has("volume") and has("correlation", "covariance"):
         return "量价", "价格与成交量的滚动相关/协方差"
-    if has("stddev"):
-        return "波动", "含 stddev"
+    # **``adv`` + ``volume`` 必须排在 ``stddev`` 之前。** 旧实现把 ``stddev``
+    # 放在前面，导致 ``Alpha#21``（``volume/adv(20)`` 三档判断，公式里同时有
+    # stddev 做辅助）被判成「波动」，而它的实质是量能相对水平。
+    #
+    # ``ts_argmax`` 也必须在 ``stddev`` 之前：``Alpha#1`` 的核心是
+    # ``ts_argmax(signed_power(cond, 2), 5)``（找极值位置，属通道类），
+    # stddev 只是 ``cond`` 的一个分支。
     if has("adv") and has("volume"):
         return "流动性", "volume/adv 比值（量能相对水平）"
     if has("ts_argmax", "ts_argmin"):
         return "通道", "用 ts_argmax/ts_argmin 定位极值位置"
     if has("ts_max", "ts_min", "ts_rank") and has("low", "high"):
         return "通道", "价格在区间极值中的位置"
+    # **开高低收 / vwap 的相对关系也排在 ``stddev`` 之前**：
+    # ``Alpha#18``、``Alpha#34`` 里的 stddev 只是辅助项，主体是
+    # ``close - open`` / ``vwap`` 与价格的位置关系。
     if has("open", "high", "low", "close") and has("vwap", "-"):
         return "形态", "开高低收 / vwap 的相对关系（影线、实体、日内位置）"
+    if has("stddev"):
+        return "波动", "含 stddev"
     if has("returns") and not has("volume", "adv"):
         return "反转", "只用 returns（短期收益反转）"
     if has("delta") and has("close") and not has("open", "high", "low", "vwap"):

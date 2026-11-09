@@ -5,9 +5,9 @@
 
 | 指标 | 数值 |
 |---|---|
-| 迁移进度 | **57 / 109 个文件**（另 2 个有意删除），约 18,462 / 34,657 行（**53.3%**） |
-| 代码规模 | 58 个文件 / 20,147 行（不含测试；测试 22 个文件 / 8,546 行） |
-| 测试 | **934 passed** + 10 network（`pytest -m network` 单独跑） |
+| 迁移进度 | **66 / 109 个文件**（另 2 个有意删除），约 25,601 / 36,158 行（**70.8%**） |
+| 代码规模 | 74 个文件 / 30,600 行（不含测试；测试 27 个文件 / 14,300 行） |
+| 测试 | **1,166 passed** + 11 network（`pytest -m network` 单独跑） |
 | 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
 
 进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
@@ -18,9 +18,9 @@
 
 | 旧文件 | 行数 | 问题 |
 |---|---|---|
-| `factors/factor_dashboard.py` | 2173 | 因子计算 + 选股 + 回测 + 报告全在一起 |
+| `factors/factor_dashboard.py` | 2173 | 因子计算 + 选股 + 回测 + 报告全在一起（已拆成 3 个模块） |
 | `scripts/factor_zoo.py` | 1597 | 因子定义与算子实现混在一起 |
-| `factors/factor_calc.py` | 1240 | 一个因子一个函数，加因子成本高 |
+| `factors/factor_calc.py` | 1240 | 一个因子一个函数，加因子成本高（已拆成 by_code + calc） |
 | `metrics/` | 11 个文件 | 指标函数散落，口径不统一 |
 
 架构参考四个开源项目（**学结构，不抄代码**）：
@@ -69,7 +69,12 @@ quant1/
 │   ├── cross_section.py  截面正交化 + 行业/市值中性化
 │   ├── groups.py         分组回测（涨跌停掩码分方向）
 │   ├── portfolio.py      Ledoit-Wolf / 最小方差 / 风险平价
-│   └── universe.py       ETF 池（as_of 严格）
+│   ├── universe.py       ETF 池（as_of 严格）
+│   ├── by_code.py        按股票滚动内核（前缀和/合并多周期）
+│   ├── calc.py           8 基础因子 + 26 zoo 因子
+│   ├── dashboard_specs.py  元数据/规格（取数前就能查依赖）
+│   ├── dashboard.py      取数 → 造列 → IC → 相关矩阵
+│   └── composite_backtest.py  合成打分 + 走前选择
 ├── engine/
 │   ├── exchange.py       撮合（涨跌停/停牌/成交量上限/滑点/整手/拒绝原因）
 │   ├── sizing.py         仓位（lot_sizes_equal / lot_sizes_for_budget）
@@ -265,6 +270,10 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 截面中性化 | 行业/市值/两者/秩空间 4 组 maxdiff **0.000e+00** |
 | 组合权重 | 5 seed × 4 方法全 `array_equal` |
 | ETF 池 | 真实库 21/21；corr 40×40 maxdiff **0**；聚类 8 簇一致 |
+| 按股票滚动内核 | 28 项 maxdiff **0.000e+00**（前缀和/多周期合并/回撤） |
+| 8 基础因子 + 26 zoo | **34/34 maxdiff 0.000e+00**（3 组周期） |
+| 因子看板 | 真实库 40,548 行：造列 18 因子、IC 18×4 统计量 maxdiff **0** |
+| 多因子合成 / 走前 | 合成打分 maxdiff **0**；净值相对差 **5.9e-08**（float32 上限） |
 
 ## 迁移中发现并修复的 bug
 
@@ -295,6 +304,12 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 21 | `price_limits` 跨断层算单日涨跌 | 002898 停牌 2000+ 天 → −95.78% |
 | 22 | `HAVING` 带位置参数 DuckDB 静默返回空集 | 增量判定永久失效 |
 | 23 | `cash_usage` 被静默抵消 | 0.5 仓位实测买 98% |
+| 24 | `FUNDAMENTAL_BOUNDS` 被当成「合法取值范围」而不是「选股风格门槛」 | 按宽区间重写后 `PB` 的 IC 从 +0.27 变 −0.09，**符号反了** |
+| 25 | `classify_alpha` 的 `stddev` 规则排在 `adv+volume`/`vwap`/`ts_argmax` 之前 | 4 个 alpha 类别判错（`Alpha#1` 通道→波动等） |
+| 26 | `classify_alpha` 只认 `indneutralize`，不认项目内的 `_ind(` 简写 | 22 个行业中性 alpha 被判成「量价」/「动量」 |
+| 27 | alpha 与 builtin 的 `required` 是空元组 | 依赖体检把全部 119 个因子报成「依赖齐全」，实际缺列时一行算不出来 |
+| 28 | `_score_frame` 在已排序结果上再 `sort_values` | 快速排序不稳定，打乱并列行序 → 净值差 1.19e-07 且随调仓累积 |
+| 29 | `lot_sizes_for_budget` 用「扣掉已分配后的余额」分配 | 与旧项目的「每轮重新分整笔」不同：某只 3200 股变 3100 |
 
 ## 为什么不迁移两个文件
 
@@ -320,9 +335,9 @@ MIGRATION.md 里标 `[-]`：
 * **`min_var` 的 `max_weight` 不是硬约束**：`n·cap < 1` 时上限与「和=1」
   矛盾；即使可行，投影最后的归一化仍会推出 0.1058（超上限 5.8%）。
   严格解需带约束 QP，旧项目也没做，**这里不改**（改会让所有历史权重变化）。
-* **分组回测 group_2 从第 180 天偏离约 0.2%**：首日完全一致，组 1/组 3
-  全程一致。若要消除需在引擎层复刻旧 `calc_buy_sizes` 的全部边界行为，
-  已记录在模块 docstring 中，未继续追。
+* **分组回测的浮点末位差 5.9e-08**：`GroupEngine` 把开/收盘价存成
+  **float32**（383 万行内存减半），旧项目用 float64。相对差 2e-8 ≈ float32
+  eps，是预期内的；要逐位一致需改回 float64，代价是内存翻倍。
 * **回测复权价默认 `True`**：引擎不建模股息，用不复权价会系统性低估
   40+ pp（601898 +91.33% vs +152.8%）。
 
@@ -330,7 +345,7 @@ MIGRATION.md 里标 `[-]`：
 
 ```bash
 export PYTHONIOENCODING=utf-8      # Windows 控制台必须
-python -m pytest                    # 934 passed（默认跳过 network）
+python -m pytest                    # 1,166 passed（默认跳过 network）
 python -m pytest -m network         # 跑需要真实网络的测试
 python -m ruff check . && python -m black --check .
 ```
@@ -344,10 +359,13 @@ python -m ruff check . && python -m black --check .
 
 下一批（见 `MIGRATION.md`）：
 
-1. `factor_store.py`（1040）—— 因子存储
-2. `factor_dashboard.py`（2173）—— 需拆分
-3. `backtest_audit.py`（276）/ `score_stock.py`（244）
-4. 数据维护剩余（`update_all.py` 835 / `update_finance.py` 795）
+1. 数据维护剩余（`update_all.py` 835 / `update_finance.py` 795 / `rebuild_database.py` 116）
+2. `factors/stock_screen.py`（441）
+3. 脚本层（`zoo.py` 1597 / `etf.py` 1430 / `vs_benchmark.py` 576 / `ic_is_oos.py` 557
+   / `composite.py` 515 / `weekly.py` 679 / `sweep.py` 410 / `value_filter.py` 318
+   / `backfill.py` 222 / `ic_screen.py` 314 / `export.py` 115 / `clean.py` 89）
+4. Web 层（`server.py` 445 / `tasks.py` 305 / `jobs.py` 198 / `payload.py` 166）
+5. 顶层工具（`path_all.py` 85 / `stock_code.py` 136）+ `backtest/cerebro.py` 剩余
 5. 脚本层（`zoo.py` 1597 / `etf.py` 1430 / `vs_benchmark.py` 576 …）
 6. Web（`server.py` 445 / `jobs.py` 198 / `tasks.py` 305）
 

@@ -5,9 +5,9 @@
 
 | 指标 | 数值 |
 |---|---|
-| 迁移进度 | **68 / 109 个文件**（另 2 个有意删除），约 28,136 / 36,158 行（**77.8%**） |
-| 代码规模 | 76 个文件 / 33,000 行（不含测试；测试 29 个文件 / 15,400 行） |
-| 测试 | **1,317 passed** + 11 network（`pytest -m network` 单独跑） |
+| 迁移进度 | **71 / 109 个文件**（另 2 个有意删除），约 29,882 / 36,158 行（**82.6%**） |
+| 代码规模 | 78 个文件 / 35,000 行（不含测试；测试 30 个文件 / 15,800 行） |
+| 测试 | **1,377 passed** + 11 network（`pytest -m network` 单独跑） |
 | 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
 
 进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
@@ -56,7 +56,9 @@ quant1/
 │   ├── integrity.py      7 项完整性守卫
 │   ├── freshness.py      新鲜度快照（用 latest_complete_date）
 │   ├── compact.py        裁剪 + VACUUM
-│   └── price_fix.py      ETF 份额折算修复（159915 教训）
+│   ├── price_fix.py      ETF 份额折算修复（159915 + 159943 教训）
+│   ├── pipeline.py       行情增量 / 大表重建 / 库重建
+│   └── finance_pipeline.py  财务增量 + 分区落盘
 ├── factors/
 │   ├── ops.py            19 个算子（逐位一致，无 numba）
 │   ├── alphas.py         101 个公式 alpha（公式体数据表）
@@ -277,6 +279,7 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 多因子合成 / 走前 | 合成打分 maxdiff **0**；净值相对差 **5.9e-08**（float32 上限） |
 | ETF 组合层 | 再平衡日 7 组列表相等；净值 maxdiff ≤ **2.7e-15**；走前净值 `equals` **True** |
 | 因子动物园 | 面板 7 个数组 `array_equal`；30 个候选因子 maxdiff **0**；4 组回测逐位一致 |
+| 数据管线 | `latest_dates` 2,392 只 / `latest_finance_dates` 2,378 只 / 缺列集合全一致 |
 
 ## 迁移中发现并修复的 bug
 
@@ -316,6 +319,7 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 30 | `detect_splits` 只用「比值落在整数比上」判折算 | **123 只标的 259 处漏修**，22 只累计收益差 >20pp（`159300` 虚高 317.8pp） |
 | 31 | `cagr` 用 `nav[-1] - 1.0` 而不是 `nav[-1]/nav[0]` | 起点非 1.0 时错得离谱：513100 收盘价序列 **61.75% vs 15.56%**（差 46.2pp） |
 | 32 | `scatter_groupby_rolling` 位置层是 object 数组时直接索引 | `IndexError: arrays used as indices must be of integer type`，看不出是索引类型问题 |
+| 33 | `disclosure_deadline` 对非标准报告期静默回退到「+4 个月」 | `2024-11-30 + 4 月` 得 `2025-03-30`（11-31 不存在触发月末调整），比真年报截止日早 31 天，**财报未披露就被当已披露** |
 
 ## 为什么不迁移两个文件
 
@@ -351,7 +355,7 @@ MIGRATION.md 里标 `[-]`：
 
 ```bash
 export PYTHONIOENCODING=utf-8      # Windows 控制台必须
-python -m pytest                    # 1,317 passed（默认跳过 network）
+python -m pytest                    # 1,377 passed（默认跳过 network）
 python -m pytest -m network         # 跑需要真实网络的测试
 python -m ruff check . && python -m black --check .
 ```
@@ -365,13 +369,11 @@ python -m ruff check . && python -m black --check .
 
 下一批（见 `MIGRATION.md`）：
 
-1. 数据维护剩余（`update_all.py` 835 / `update_finance.py` 795 / `rebuild_database.py` 116）
-2. `factors/stock_screen.py`（441）
-3. 脚本层（`vs_benchmark.py` 576 / `ic_is_oos.py` 557 / `weekly.py` 679 / `sweep.py` 410
-   / `value_filter.py` 318 / `backfill.py` 222 / `ic_screen.py` 314 / `composite.py` 515
+1. 脚本层（`weekly.py` 679 / `vs_benchmark.py` 576 / `ic_is_oos.py` 557 / `composite.py` 515
+   / `sweep.py` 410 / `value_filter.py` 318 / `ic_screen.py` 314 / `backfill.py` 222
    / `export.py` 115 / `clean.py` 89）
-4. Web 层（`server.py` 445 / `tasks.py` 305 / `jobs.py` 198 / `payload.py` 166）
-5. 顶层工具（`path_all.py` 85 / `stock_code.py` 136）+ `backtest/cerebro.py` 剩余
+2. Web 层（`server.py` 445 / `tasks.py` 305 / `jobs.py` 198 / `payload.py` 166）
+3. 顶层工具（`path_all.py` 85 / `stock_code.py` 136）+ `backtest/cerebro.py` 剩余
 5. 脚本层（`zoo.py` 1597 / `etf.py` 1430 / `vs_benchmark.py` 576 …）
 6. Web（`server.py` 445 / `jobs.py` 198 / `tasks.py` 305）
 

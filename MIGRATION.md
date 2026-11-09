@@ -38,8 +38,8 @@
 | `[x]` | `fetch_industry.py` | 334 | `data/industry.py` | 行业抓取 + 稳定编号 |
 | `[x]` | `industry_sectors.py` | 474 | `data/sectors.py` | 20 类归并规则 |
 | `[x]` | `update_etf.py` | 296 | `data/etf.py` | ETF 抓取 + 覆盖率 |
-| `[ ]` | `update_all.py` | 835 | `fetch/pipeline.py` | 全量更新调度 |
-| `[ ]` | `update_finance.py` | 795 | `fetch/finance_pipeline.py` | 财务更新调度 |
+| `[x]` | `update_all.py` | 835 | `data/pipeline.py` | 行情增量 + 大表 + 库重建 |
+| `[x]` | `update_finance.py` | 795 | `data/finance_pipeline.py` | 财务增量 + 分区落盘 |
 
 ## 第三批：数据维护（`quant1/data/`）
 
@@ -50,7 +50,7 @@
 | `[x]` | `compact_history.py` | 321 | `data/compact.py` | 裁剪 + 空间回收 |
 | `[x]` | `compact_stocks_table.py` | 167 | `data/compact.py` | optimize() |
 | `[x]` | `create_big_table.py` | 513 | `data/big_table.py` | 宽表 + PIT + 增量 |
-| `[ ]` | `rebuild_database.py` | 116 | `data/rebuild.py` | 重建库 |
+| `[x]` | `rebuild_database.py` | 116 | `data/pipeline.py` | 重建库（并入管线） |
 | `[ ]` | `stock_screen.py` | 441 | `data/screen.py` | 粗筛池 |
 
 ## 第四批：回测引擎（`quant1/backtest/`）
@@ -175,12 +175,14 @@
 
 ## 当前进度
 
-- 已完成：**68 / 109 个文件**（另 2 个有意删除）
-- 行数：**28,136 / 36,158**（77.8%）
-- 测试：**1,317 个通过**（`-m 'not network'`），11 个网络测试跳过
+- 已完成：**71 / 109 个文件**（另 2 个有意删除）
+- 行数：**29,882 / 36,158**（82.6%）
+- 测试：**1,377 个通过**（`-m 'not network'`），11 个网络测试跳过
 - 对照测试：见 `tests/test_by_code_calc.py` / `test_dashboard.py` /
-  `test_etf.py` / `test_zoo.py` 的模块 docstring（每组都标了实测差异）
-- 新项目实际代码：76 个文件 / 33,000 行（含新增拆分与增强）
-- 下一步：`data/update_all.py` 835 / `update_finance.py` 795 / `stock_screen.py` 441
-  / 脚本层（`vs_benchmark.py` 576、`ic_is_oos.py` 557、`weekly.py` 679、
-  `sweep.py` 410、`value_filter.py` 318 等）/ Web 层（5 个文件 1,176 行）
+  `test_etf.py` / `test_zoo.py` / `test_pipeline.py` 的模块 docstring
+  （每组都标了实测差异）
+- 新项目实际代码：78 个文件 / 35,000 行（含新增拆分与增强）
+- 下一步：脚本层（`weekly.py` 679、`vs_benchmark.py` 576、`ic_is_oos.py` 557、
+  `composite.py` 515、`sweep.py` 410、`value_filter.py` 318、`ic_screen.py` 314、
+  `backfill.py` 222、`export.py` 115、`clean.py` 89）/ Web 层（5 个文件 1,176 行）
+  / 顶层工具（`path_all.py` 85、`stock_code.py` 136）/ `cerebro.py` 剩余

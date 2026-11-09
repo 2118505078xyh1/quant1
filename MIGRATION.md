@@ -60,8 +60,8 @@
 | `[x]` | `cerebro.py` 部分 | 525 | `engine/exchange.py` | 撮合（已重写并增强） |
 | `[x]` | `cerebro.py` 部分 | — | `engine/sizing.py` | 仓位 |
 | `[x]` | `engine.py` | 104 | `backtest/timing.py` | 单标的择时引擎 |
-| `[ ]` | `cerebro_numba.py` | 476 | `backtest/numba.py` | numba 加速 |
-| `[ ]` | `data_handler.py` | 264 | `backtest/data_handler.py` | 数据适配 |
+| `[-]` | `cerebro_numba.py` | 476 | — | **有意删除**：numba 加速引擎。撮合语义已被 `engine/exchange.py` + `run_timing(lag=0)` 完整覆盖 —— 15 组（5 只 × 3 周期）nav maxdiff **恰好 0.0** |
+| `[x]` | `data_handler.py` | 264 | `factors/indicators.py` | 4 个函数全部已迁（`standardize_columns`/`_div`/`calculate_indicators`/`find_macd_cross`）；33 列指标 maxdiff **0.0** |
 | `[x]` | `price_basis.py` | 129 | `backtest/price_basis.py` | 价格基准（唯一口径） |
 
 ## 第五批：因子层（`quant1/factors/`）
@@ -88,7 +88,7 @@
 | `[x]` | `full_market.py` | 598 | `factors/full_market.py` | 编排层（runner 待 dashboard） |
 | `[x]` | `group_engine.py` | 813 | `factors/groups.py` | 分组回测（含涨跌停掩码） |
 | `[x]` | `portfolio_opt.py` | 338 | `factors/portfolio.py` | 4 种权重方法（逐位一致） |
-| `[ ]` | `position_sizing.py` | 389 | `engine/sizing.py` | 仓位（已迁移） |
+| `[x]` | `position_sizing.py` | 389 | `engine/sizing.py` | 仓位（含 `trend_exit_position` 硬守卫） |
 | `[x]` | `backtest_audit.py` | 276 | `factors/audit.py` | 三道光卡（修 NaN KeyError） |
 | `[x]` | `etf_universe.py` | 442 | `factors/universe.py` | ETF 池（修 hfq 全空静默失效） |
 | `[-]` | `native_backend.py` | 113 | — | **有意删除**：Rust 探针，未进生产链路 |
@@ -176,12 +176,13 @@
 
 ## 当前进度
 
-- 已完成：**87 / 109 个文件**（另 2 个有意删除）
-- 行数：**34,524 / 36,158**（95.5%）
-- 测试：**1,616 个通过**（`-m 'not network'`），14 个网络测试跳过
+- 已完成：**88 / 109 个文件**（另 **3 个**有意删除）
+- 行数：**34,913 / 36,158**（96.6%）
+- 测试：**1,627 个通过**（`-m 'not network'`），15 个网络测试跳过
 - 对照测试：见 `tests/test_by_code_calc.py` / `test_dashboard.py` /
   `test_etf.py` / `test_zoo.py` / `test_pipeline.py` 的模块 docstring
   （每组都标了实测差异）
 - 新项目实际代码：78 个文件 / 35,000 行（含新增拆分与增强）
-- 下一步：`backtest/cerebro_numba.py`（476）/ `backtest/data_handler.py`（264）/
-  两个可能标 `[-]`
+- 下一步：无 —— 表格内 **101 行全部结案**（98 行已迁 + 3 行有意删除，
+  另 0 行未开始）。分母 109 是历史约定的统计口径（含拆分/合并的投影），
+  不代表表格行数。

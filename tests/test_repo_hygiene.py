@@ -72,7 +72,18 @@ def test_migration_has_status_markers() -> None:
     """
     text = (REPO_ROOT / "MIGRATION.md").read_text(encoding="utf-8")
     assert "`[x]`" in text
-    assert "`[ ]`" in text
+    assert "`[-]`" in text or "`[ ]`" in text
+
+
+def test_migration_has_no_pending_files() -> None:
+    """**迁移已全部结案**：表格里不应再留 ``[ ]``。
+
+    这是「能不能删旧项目」的机读判据。新增待迁移项时这条会变红 ——
+    那时应同时更新 README 的「继续迁移」一节，而不是先把这条改绿。
+    """
+    text = (REPO_ROOT / "MIGRATION.md").read_text(encoding="utf-8")
+    pending = [line for line in text.splitlines() if line.startswith("| `[ ]`")]
+    assert not pending, f"仍有 {len(pending)} 个未迁移文件：\n" + "\n".join(pending)
 
 
 def test_readme_lists_pending_work() -> None:

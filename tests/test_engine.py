@@ -662,3 +662,143 @@ def test_run_timing_matches_old_project_bitwise() -> None:
     assert result.metrics["strategy_max_dd"] == -0.3699312675508606
     assert result.metrics["tot_trades"] == 55
     assert np.asarray(result.trade_df["price"])[0] == 5.31
+
+
+# --------------------------------------------------------------------------
+# 趋势退出（唯一有效的择时规则，且只在 A 股指数上）
+# --------------------------------------------------------------------------
+
+
+def test_trend_exit_guard_rejects_non_a_share() -> None:
+    """**硬守卫**：非 A 股指数直接报错，不静默降级成满仓。
+
+    实测标普500 夏普 ``0.710 -> 0.501``（−0.209），是全部测试里最差的一项。
+    A 股牛短熊长，跌破长期均线后趋势延续；美股长期上行，回调快速修复。
+    """
+    from quant1.engine.sizing import TREND_ALLOWED_MARKETS, TrendGuardNotAllowed, trend_exit_position
+
+    assert TREND_ALLOWED_MARKETS == ("a_share_index",)
+    prices = pd.Series(np.linspace(10, 20, 500), index=pd.bdate_range("2020-01-01", periods=500))
+    for bad in ("nasdaq", "sp500", "gold", "", "A_SHARE_INDEX"):
+        with pytest.raises(TrendGuardNotAllowed):
+            trend_exit_position(prices, bad)
+
+
+def test_trend_exit_guard_is_value_error() -> None:
+    """守卫继承 ``ValueError`` —— 调用处的 ``except ValueError`` 能兜住，
+    但它仍是显式错误，不是静默行为。"""
+    from quant1.engine.sizing import TrendGuardNotAllowed
+
+    assert issubclass(TrendGuardNotAllowed, ValueError)
+
+
+def test_trend_exit_requires_both_conditions() -> None:
+    """双条件（跌破均线 **且** 均线下行）才清仓。
+
+    单用「跌破 MA200」会在均线附近反复触发，实测空仓时间从 30% 涨到 50%+。
+    """
+    from quant1.engine.sizing import trend_exit_position
+
+    n = 600
+    idx = pd.bdate_range("2018-01-01", periods=n)
+    # 单调上涨后缓慢下跌：最后一根跌破均线，但均线仍在**上行**（因为下跌刚开始）
+    up = np.linspace(10, 30, n - 5)
+    down = np.linspace(30, 29.5, 5)
+    prices = pd.Series(np.r_[up, down], index=idx)
+    pos = trend_exit_position(prices, "a_share_index", ma_window=200, lookback=20)
+    # 跌破均线成立，但均线尚未下行足够久 -> 不应清仓
+    assert pos.iloc[-1] == 1.0
+
+
+def test_trend_exit_clears_on_sustained_decline() -> None:
+    """长期下跌时清仓（跌破 + 均线连续下行）。"""
+    from quant1.engine.sizing import trend_exit_position
+
+    n = 800
+    idx = pd.bdate_range("2018-01-01", periods=n)
+    prices = pd.Series(np.linspace(50, 10, n), index=idx)
+    pos = trend_exit_position(prices, "a_share_index", ma_window=200, lookback=20)
+    # 后半段应大面积为空仓
+    assert float((pos.iloc[400:] == 0).mean()) > 0.9
+
+
+def test_trend_exit_is_not_lagged() -> None:
+    """**返回的序列未经滞后** —— 调用方必须自己 shift(1)。
+
+    「跌破当天就清仓」等于用当天收盘价决定当天仓位，是最典型的未来函数。
+    """
+    from quant1.engine.sizing import trend_exit_position
+
+    n = 800
+    idx = pd.bdate_range("2018-01-01", periods=n)
+    prices = pd.Series(np.linspace(50, 10, n), index=idx)
+    pos = trend_exit_position(prices, "a_share_index")
+    # 逐点等于「当天条件」而不是「前一天条件」
+    ma = prices.rolling(200).mean()
+    expect = (ma < ma.shift(20)).fillna(False).to_numpy() & (prices < ma).fillna(False).to_numpy()
+    assert np.array_equal((pos.to_numpy() == 0.0), expect)
+
+
+def test_trend_exit_validates_params() -> None:
+    """参数校验：窗口太小 / lookback < 1 / 样本不足。"""
+    from quant1.engine.sizing import trend_exit_position
+
+    prices = pd.Series(np.linspace(10, 20, 500), index=pd.bdate_range("2020-01-01", periods=500))
+    with pytest.raises(ValueError, match="ma_window 太小"):
+        trend_exit_position(prices, "a_share_index", ma_window=10)
+    with pytest.raises(ValueError, match="lookback 至少 1"):
+        trend_exit_position(prices, "a_share_index", lookback=0)
+    short = prices.iloc[:100]
+    with pytest.raises(ValueError, match="样本不足"):
+        trend_exit_position(short, "a_share_index", ma_window=200, lookback=20)
+
+
+def test_trend_exit_drops_nan_rows() -> None:
+    """``price`` 里的 NaN 被 ``dropna`` 丢掉，不当成看涨信号。
+
+    保留 NaN 行会让 ``np.where`` 把 NaN 判成「不满足条件」从而给出满仓 ——
+    等于把缺失数据当成看涨。
+    """
+    from quant1.engine.sizing import trend_exit_position
+
+    n = 500
+    idx = pd.bdate_range("2020-01-01", periods=n)
+    prices = pd.Series(np.linspace(10, 20, n), index=idx)
+    prices.iloc[100:110] = np.nan
+    pos = trend_exit_position(prices, "a_share_index")
+    assert len(pos) == n - 10
+    assert not pos.index.isin(idx[100:110]).any()
+
+
+def test_trend_exit_output_is_zero_one() -> None:
+    """输出只有 0 与 1。"""
+    from quant1.engine.sizing import trend_exit_position
+
+    prices = pd.Series(
+        np.cumprod(1.0 + np.random.default_rng(3).normal(0.0002, 0.02, 800)) * 100,
+        index=pd.bdate_range("2018-01-01", periods=800),
+    )
+    pos = trend_exit_position(prices, "a_share_index")
+    assert set(np.unique(pos.to_numpy())) <= {0.0, 1.0}
+    assert pos.dtype == float
+
+
+@pytest.mark.network
+def test_trend_exit_matches_old_project_bitwise() -> None:
+    """真实指数：与旧项目**逐位一致**（4 个 bench 文件）。
+
+    空仓比例（旧项目文档记的是「30%」）：hs300 30.9% / hs500 29.7% /
+    hs1000 38.1% / 纳指100 8.9%。
+    """
+    from pathlib import Path
+
+    from quant1.engine.sizing import trend_exit_position
+
+    bench = Path("<code_root>/quant/quant_code/bench")
+    if not bench.is_dir():
+        pytest.skip("旧项目 bench 目录不存在")
+    frame = pd.read_parquet(bench / "hs300.parquet")
+    prices = pd.Series(frame["收盘"].astype(float).to_numpy(), index=pd.to_datetime(frame["日期"]))
+    pos = trend_exit_position(prices, "a_share_index")
+    assert len(pos) == 3202
+    assert float((pos == 0).mean()) == pytest.approx(0.309, abs=0.002)

@@ -209,8 +209,6 @@ class FixedGross(PositionSizer):
         return self.inner.weights(scores, date, history)
 
 
-__all__ = ["FixedGross", "PositionSizer", "TopN", "VolTarget"]
-
 # ===========================================================================
 # 整手取整的纯函数（分组回测 / 批量脚本用）
 # ===========================================================================
@@ -361,3 +359,141 @@ def lot_sizes_for_budget(
             sizes[i] += lot_size
             left -= float(cost[i])
     return sizes
+
+
+# ===========================================================================
+# 趋势退出（**默认关闭，且必须显式声明资产类型**）
+# ===========================================================================
+#
+# 为什么不默认开启、也不放进 PositionSizer
+# ----------------------------------------
+# 全试过了，除波动率目标外全部是负贡献或干脆有害。12.7 年
+# （2014-01-15 ~ 2026-11-06）纳指单只、信号次日生效：
+#
+# ===============  ========  ============  ========  ====
+# 规则              年化      夏普(rf=2%)   最大回撤   卡玛
+# ===============  ========  ============  ========  ====
+# 买入持有          19.17%      0.837        28.6%    0.67
+# MA120 下空仓        8.71%      0.455        32.1%    0.27
+# MA200 下空仓       11.42%      0.582        33.5%    0.34
+# MA250 下空仓       12.28%      0.613        28.6%    0.43
+# 动量250 下空仓     14.50%      0.693        28.6%    0.51
+# 回撤>15% 空仓      10.86%      0.549        **50.0%** 0.22
+# 回撤>20% 空仓      14.05%      0.661        40.7%    0.34
+# **波动目标20%**   17.85%      **0.885**   **23.2%**  **0.77**
+# ===============  ========  ============  ========  ====
+#
+# **趋势择时是双重伤害**：夏普降，回撤反而升。不是实现错 —— 均线在震荡市
+# 必然失效：减仓后跌、再进场又跌，把一次回撤做成两次。回撤止损更差：
+# 它在低位清仓，之后完全踏空，而「最大回撤」是从历史最高点算的比率，
+# 踏空让分子不涨、分母不动，比率**更难修复**。
+#
+# 那为什么还保留这条规则
+# ----------------------
+# 因为它在**A 股指数**上是唯一有效的择时规则（沪深300 夏普 0.235 -> 0.354），
+# 而在美股上是最差的一项（标普500 0.710 -> 0.501）。这个「市场依赖性」本身
+# 就是结论，必须留下可复现的实现，而不是一句「试过了不行」。
+#
+# **参数不能被"调优"**：两只 A 股各自需要一个不同的参数且互不兼容
+# （MA200/20 只对沪深300 好，MA250/20 只对创业板好）—— 这是过拟合的典型
+# 信号。默认值取 MA200/20 是因为它在沪深300 上同时满足「全区间改善」与
+# 「两段子样本都改善」，不是因为它普遍最好。
+#
+# 统计强度不足：12.7 年只有 3 个独立分段、A 股样本里只有 3 次大熊市
+# （2015/2018/2022）。按 Harvey-Liu-Zhu (2016) 的 t > 3.0 门槛，样本量
+# **根本不够**。结论的支撑是「因果合理 + 分段同向」，不是统计显著。
+
+#: 趋势退出默认均线窗口。见上方说明，不要因为「调出更好看的数字」而改。
+TREND_MA_WINDOW = 200
+#: MA 需连续下行多少个交易日才认定趋势向下（避免均线走平时反复触发）。
+TREND_MA_LOOKBACK = 20
+#: 允许使用趋势退出的资产类型（**只有 A 股指数**）。
+TREND_ALLOWED_MARKETS: tuple[str, ...] = ("a_share_index",)
+
+
+class TrendGuardNotAllowed(ValueError):
+    """在不适用的资产类型上调用趋势退出。
+
+    Note:
+        继承 ``ValueError`` 而非自定义基类，是为了让「资产类型传错」在调用处
+        能被常规 ``except ValueError`` 兜住 —— 但它仍然是**显式错误**，
+        不允许静默降级成「那就满仓吧」。
+    """
+
+
+def trend_exit_position(
+    price: pd.Series,
+    market: str,
+    ma_window: int = TREND_MA_WINDOW,
+    lookback: int = TREND_MA_LOOKBACK,
+):
+    """趋势退出：跌破长期均线**且**均线在下行时清仓，否则满仓。
+
+    Args:
+        price: 价格序列（建议用复权价）。
+        market: 资产类型；必须是 :data:`TREND_ALLOWED_MARKETS` 之一。
+        ma_window: 均线窗口，默认 200。
+        lookback: 均线需连续下行的交易日数，默认 20。
+
+    Returns:
+        pd.Series: 0/1 仓位序列（0=清仓，1=满仓），索引与 ``price`` 的
+        有效部分一致。
+
+    Raises:
+        TrendGuardNotAllowed: ``market`` 不在允许列表里。
+        ValueError: ``ma_window < 20`` / ``lookback < 1`` / 样本不足。
+
+    Note:
+        **这是唯一一条对美股有害的规则，必须显式声明市场。** 标普500 上实测
+        夏普 ``0.710 -> 0.501``（−0.209），是全部测试里最差的一项。原因不是
+        实现错：A 股牛短熊长，跌破长期均线后趋势延续；美股长期上行，回调
+        快速修复，均线信号被反复打掉。
+
+        **返回的序列未经滞后**，调用方必须自己 ``shift(1)``（或走
+        :func:`~quant1.backtest.timing.run_timing` 的 ``lag`` 参数）。这条
+        规则特别容易被未来函数放大 —— 「跌破当天就清仓」等于用当天收盘价
+        决定当天仓位。
+
+        **双条件（跌破 + 均线下行）是必要的**：单用「跌破 MA200」会在均线
+        附近反复触发，实测空仓时间会从 30% 涨到 50%+ 且卡玛变差。
+
+        ``price`` 里的 NaN 会被 ``dropna()`` 丢掉，所以返回序列可能比输入短
+        —— 这是刻意的：保留 NaN 行会让 ``np.where`` 把 NaN 判成「不满足条件」
+        从而给出满仓，等于把缺失数据当成看涨信号。
+    """
+    import numpy as np
+    import pandas as pd
+
+    if market not in TREND_ALLOWED_MARKETS:
+        raise TrendGuardNotAllowed(
+            f"趋势退出只适用于 {TREND_ALLOWED_MARKETS}，收到 {market!r}。"
+            "实测在纳指(-0.033)/标普500(-0.209)/黄金(-0.040) 上**全部有害**，"
+            "不要把这套规则套到美股或商品上。"
+        )
+    if int(ma_window) < 20:
+        raise ValueError(f"ma_window 太小（{ma_window}），至少 20")
+    if int(lookback) < 1:
+        raise ValueError(f"lookback 至少 1，收到 {lookback}")
+    s = price.dropna()
+    if len(s) < int(ma_window) + int(lookback):
+        raise ValueError(f"样本不足：需要 {int(ma_window) + int(lookback)}，只有 {len(s)}")
+    ma = s.rolling(int(ma_window)).mean()
+    bearish = (ma < ma.shift(int(lookback))).fillna(False).to_numpy()
+    below = (s < ma).fillna(False).to_numpy()
+    pos = np.where(np.asarray(bearish, dtype=bool) & np.asarray(below, dtype=bool), 0.0, 1.0)
+    return pd.Series(pos, index=s.index, dtype=float)
+
+
+__all__ = [
+    "TREND_ALLOWED_MARKETS",
+    "TREND_MA_LOOKBACK",
+    "TREND_MA_WINDOW",
+    "FixedGross",
+    "PositionSizer",
+    "TopN",
+    "TrendGuardNotAllowed",
+    "VolTarget",
+    "lot_sizes_equal",
+    "lot_sizes_for_budget",
+    "trend_exit_position",
+]

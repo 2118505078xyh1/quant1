@@ -79,21 +79,31 @@ INDICATOR_OUTPUTS: dict[str, list[str]] = {
 REQUIRED_COLUMNS = ("open", "high", "low", "close", "volume")
 
 
-def _div(numerator: pd.Series, denominator: pd.Series) -> pd.Series:
+def _div(numerator: pd.Series, denominator: pd.Series | float) -> pd.Series:
     """安全除法：分母为 0 时返回 NaN，而不是 inf。
 
     Args:
         numerator: 分子。
-        denominator: 分母。
+        denominator: 分母。可以是 ``Series`` 也可以是标量。
 
     Returns:
         pd.Series: 结果。
 
     Note:
         ``pandas`` 默认 ``0/0 = NaN`` 但 ``x/0 = inf``。inf 会污染后续
-        所有计算（``rolling.mean()`` 遇到 inf 直接变 inf），所以统一转 NaN。
+        所有计算（``rolling.mean()`` 遇 inf 直接变 inf），所以统一转 NaN。
+
+        **必须支持标量分母。** 旧实现的签名是
+        ``_div(numerator, denominator)`` 且显式分支处理标量
+        （``np.nan if not denominator else denominator``）。新实现曾只写
+        ``denominator.where(...)`` —— 传标量直接
+        ``AttributeError: 'float' object has no attribute 'where'``。
+        当前调用点恰好都是 Series，所以没暴露，但契约是错的。
     """
-    denom = denominator.where(denominator != 0)
+    if isinstance(denominator, pd.Series):
+        denom: pd.Series | float = denominator.where(denominator != 0)
+    else:
+        denom = float("nan") if not denominator else denominator
     return numerator / denom
 
 

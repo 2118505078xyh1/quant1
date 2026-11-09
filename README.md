@@ -5,9 +5,9 @@
 
 | 指标 | 数值 |
 |---|---|
-| 迁移进度 | **87 / 109 个文件**（另 2 个有意删除），约 34,524 / 36,158 行（**95.5%**） |
+| 迁移进度 | **88 / 109 个文件**（另 **3 个**有意删除），约 34,913 / 36,158 行（**96.6%**） |
 | 代码规模 | 83 个文件 / 36,900 行（不含测试；测试 33 个文件 / 16,900 行） |
-| 测试 | **1,616 passed** + 14 network（`pytest -m network` 单独跑） |
+| 测试 | **1,627 passed** + 15 network（`pytest -m network` 单独跑） |
 | 质量门 | ruff（`E,F,W,I,UP,B`）+ black，line-length 150，全绿 |
 
 进度明细与逐文件状态见 **[`MIGRATION.md`](MIGRATION.md)**。
@@ -284,6 +284,8 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 多重检验 | 60 随机 p 值阈值与拒绝集完全相同 |
 | 5 个经典策略 | **5/5 逐位一致**（500 bar × 3 seed） |
 | 端到端策略回测 | **7/7 逐位一致**，最大净值差 **0.0**（修复价格精度后） |
+| 趋势退出 | 4 个真实指数（hs300/hs500/hs1000/纳指100）逐位一致；空仓 30.9%/29.7%/38.1%/8.9% |
+| numba 引擎等价 | 5 只 × 3 周期 = 15 组，净值 maxdiff **恰好 0.0**（对应 `lag=0`） |
 | 归因 / 策略库 | 逐位一致（max_dd 差 5.55e-17 来自求和结合律） |
 | 截面正交化 | maxdiff **0.000e+00** |
 | 截面中性化 | 行业/市值/两者/秩空间 4 组 maxdiff **0.000e+00** |
@@ -347,7 +349,7 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | 35 | `standardize_columns` 把 `open` 与 `hfq_open` **都**映射成 `open` | 宽表两列同名 → `work["sma_5"] = close.rolling(...)` 抛 `ValueError: Cannot set a DataFrame with multiple columns to the single column sma_5`，报错指向指标赋值、根因在列名映射。修后 33 列指标 maxdiff **0.0**、NaN 位置全一致 |
 | 36 | `jsonable` 不认 `pd.NaT` | `NaT` 不是 `pd.Timestamp` 实例（MRO 是 `NaTType → datetime.datetime`），落到末尾 `str(value)` 变成字面量字符串 `"NaT"`，前端显示 "NaT" 而非空，且无报错线索 |
 
-## 为什么不迁移两个文件
+## 为什么不迁移三个文件
 
 MIGRATION.md 里标 `[-]`：
 
@@ -360,6 +362,16 @@ MIGRATION.md 里标 `[-]`：
   写着「不进入生产因子链路，目前只用于验证能编译/能 import/缺扩展能降级」。
   重建这个探针没有收益，还会引入「本机无编译器、只静态同步公式、
   从未编译验证」的腐烂路径（旧项目第九十九轮已整体删除过）。
+* **`backtest/cerebro_numba.py`**（476 行 numba 撮合引擎）：它的撮合语义已被
+  `engine/exchange.py` + `run_timing(lag=0)` 完整覆盖 —— 15 组（5 只 × 3 周期）
+  净值 maxdiff **恰好 0.0**，成交笔数也逐笔相同。旧模块自己 docstring 就写着
+  「**本模块的类目前没有生产调用者**」，而生产走的是 `run_engine` →
+  `run_compatible` → 失败时回退纯 Python 撮合，所以 numba 路径不是收益项，
+  是一个「跑得快点但随时可能 TypingError」的分支。
+
+  **`lag=0` 不是猜的**：旧 `cerebro_numba` 的语义是「信号当日开盘成交」，
+  对应新引擎的 `lag=0`。写成 `lag=1` 会让首笔交易晚一天（02-21 → 02-22），
+  净值差 **1.44**。
 
 ## 已知局限
 
@@ -384,7 +396,7 @@ MIGRATION.md 里标 `[-]`：
 
 ```bash
 export PYTHONIOENCODING=utf-8      # Windows 控制台必须
-python -m pytest                    # 1,616 passed（默认跳过 network）
+python -m pytest                    # 1,627 passed（默认跳过 network）
 python -m pytest -m network         # 跑需要真实网络的测试
 python -m ruff check . && python -m black --check .
 ```
@@ -396,10 +408,13 @@ python -m ruff check . && python -m black --check .
 
 ## 继续迁移
 
-下一批（见 `MIGRATION.md`）：
+**迁移已全部结案**（表格 101 行：98 行 `[x]` + 3 行 `[-]`，0 行 `[ ]`）。
+`tests/test_repo_hygiene.py::test_migration_has_no_pending_files` 锁住这个状态。
 
-1. 脚本层（`weekly_holding_compare.py` 679）
-2. Web 层（`server.py` 445 / `tasks.py` 305 / `jobs.py` 198 / `payload.py` 166 / `__main__.py` 62）
-3. `backtest/cerebro_numba.py` 476 / `backtest/data_handler.py` 264（或标 `[-]`）
+**删除旧项目的前提**（尚未全部满足）：
 
-**删除旧项目的前提**：全部 `[x]` + 对照测试通过 + 旧项目所有测试的等价覆盖。
+1. 全部 `[x]` —— ✅ 已达成；
+2. 对照测试通过 —— ✅ 已达成（见上方对照表）；
+3. **旧项目所有测试的等价覆盖** —— ⚠️ 未逐条核验。新项目 1,627 个测试覆盖了
+   计算层的每条路径，但没有做过「旧项目测试清单 → 新项目测试」的逐项映射。
+   删除前应补这一步，否则可能删掉某个只在旧测试里被锁住的行为。

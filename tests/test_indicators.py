@@ -380,3 +380,41 @@ class TestAgainstLegacy:
             if a.notna().any():
                 assert np.nanmax(np.abs(a - b)) < 1e-9, f"{col} 与旧项目不一致"
             assert (a.isna() == b.isna()).all(), f"{col} 的 NaN 位置与旧项目不一致"
+
+
+# ===========================================================================
+# _div 的安全除法契约
+# ===========================================================================
+
+
+class TestSafeDiv:
+    def test_series_denominator(self):
+        """分母为 0 / NaN 的位置返回 NaN，不是 inf。"""
+        num = pd.Series([1.0, 2.0, 3.0])
+        den = pd.Series([0.0, 2.0, np.nan])
+        got = ind._div(num, den)
+        assert got.tolist()[:1] == [np.nan] or pd.isna(got.iloc[0])
+        assert got.iloc[1] == 1.0
+        assert pd.isna(got.iloc[2])
+
+    def test_scalar_denominator(self):
+        """**回归测试**：标量分母必须支持。
+
+        旧实现显式分支处理标量（``np.nan if not denominator else denominator``）。
+        新实现曾只写 ``denominator.where(...)`` —— 传标量直接
+        ``AttributeError: 'float' object has no attribute 'where'``。当前调用点
+        恰好都是 Series 所以没暴露，但契约是错的。
+        """
+        num = pd.Series([1.0, 2.0, 3.0])
+        assert ind._div(num, 2.0).tolist() == [0.5, 1.0, 1.5]
+        assert ind._div(num, -1.0).tolist() == [-1.0, -2.0, -3.0]
+        # 分母 0（含 int 0）→ 全 NaN，不是 inf
+        assert ind._div(num, 0.0).isna().all()
+        assert ind._div(num, 0).isna().all()
+
+    def test_no_inf_leaks(self):
+        """结果里不能出现 inf —— inf 会污染后续 rolling 计算。"""
+        num = pd.Series([1.0, 0.0, -1.0])
+        den = pd.Series([0.0, 0.0, 1.0])
+        got = ind._div(num, den)
+        assert not np.isinf(got.to_numpy(dtype=float, na_value=np.nan)).any()

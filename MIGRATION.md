@@ -85,7 +85,7 @@
 | `[x]` | `group_engine.py` | 813 | `factors/groups.py` | 分组回测（含涨跌停掩码） |
 | `[x]` | `portfolio_opt.py` | 338 | `factors/portfolio.py` | 4 种权重方法（逐位一致） |
 | `[ ]` | `position_sizing.py` | 389 | `engine/sizing.py` | 仓位（已迁移） |
-| `[ ]` | `backtest_audit.py` | 276 | `factors/audit.py` | 回测审计 |
+| `[x]` | `backtest_audit.py` | 276 | `factors/audit.py` | 回测审计（修日期错配/NaN/`ok` 三态 / CAGR 逐位口径；maxdiff 0） |
 | `[x]` | `etf_universe.py` | 442 | `factors/universe.py` | ETF 池（修 hfq 全空静默失效） |
 | `[-]` | `native_backend.py` | 113 | — | **有意删除**：Rust 探针，未进生产链路 |
 | `[ ]` | `score_stock.py` | 244 | `factors/scoring.py` | 打分 |
@@ -171,8 +171,9 @@
 
 ## 当前进度
 
-- 已完成：**57 / 109 个文件**（另 2 个有意删除）
-- 已完成行数：约 18,462 / 34,657（**53.3%**）
-- 新项目实际代码：58 个文件 / 20,147 行（含新增拆分与增强）
-- 测试：**934 个通过 + 10 network 单独跑**（22 个测试文件 / 8,546 行）
-- 下一批：`factor_store.py` 1040（因子存储）/ `factor_dashboard.py` 2173（拆分）/ `backtest_audit.py` 276 / `score_stock.py` 244
+- 已完成：**58 / 109 个文件**（另 2 个有意删除）
+- 已完成行数：约 18,738 / 34,657（**54.1%**）
+- 新项目实际代码：59 个文件 / 20,800 行（含新增拆分与增强）
+- 测试：**978 个通过 + 10 network 单独跑**（25 个测试文件 / 9,152 行）
+- 本轮对照：`factors/audit.py` 新旧 `np.array_equal` 全 True，maxdiff **0.000e+00**（5 组流动性 / 3 组分段 CAGR / 24 组邻居 / 200 组常规 + 500 组极端 CAGR 来源）
+- 下一批：`factor_store.py` 1040（因子存储）/ `factor_dashboard.py` 2173（拆分）/ `score_stock.py` 244

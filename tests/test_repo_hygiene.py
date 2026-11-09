@@ -86,10 +86,17 @@ def test_migration_has_no_pending_files() -> None:
     assert not pending, f"仍有 {len(pending)} 个未迁移文件：\n" + "\n".join(pending)
 
 
-def test_readme_lists_pending_work() -> None:
-    """README 必须留「继续迁移」一节 —— 迁移未完成时不能只讲已完成的部分。"""
+def test_readme_states_deletion_preconditions() -> None:
+    """README 必须说明「删除旧项目」的三个前提各自达成情况。
+
+    迁移完成后这条从「继续迁移」改成「删除旧项目前还剩什么」——
+    但要求没变：**不能只讲已完成的部分**。第三个前提（旧测试等价覆盖）
+    只做到部分，这个事实必须写在 README 里，否则下次看到全绿会误以为
+    可以直接 `rm -rf`。
+    """
     text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert "继续迁移" in text, "README 缺少「继续迁移」一节"
+    assert "删除旧项目" in text, "README 缺少「删除旧项目」相关的说明"
+    assert "旧项目测试的等价覆盖" in text, "README 未说明第三个前提的达成情况"
 
 
 def test_no_pycache_committed() -> None:

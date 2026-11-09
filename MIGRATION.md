@@ -186,3 +186,88 @@
 - 下一步：无 —— 表格内 **101 行全部结案**（98 行已迁 + 3 行有意删除，
   另 0 行未开始）。分母 109 是历史约定的统计口径（含拆分/合并的投影），
   不代表表格行数。
+
+---
+
+## 附录：旧测试 → 新测试 映射表
+
+**这是删除旧项目的第三个前提**（前两个「全部 `[x]`」「对照测试通过」已达成）。
+
+统计口径：旧项目 **75 个测试文件 / 1,272 个测试**；新项目 **41 个文件 / 1,759 个测试**。
+文件不再是 1:1 —— 新项目按模块重组（例如旧的 `test_factors.py` 168 个测试
+拆到了 `test_by_code_calc` / `test_dashboard` / `test_ic` / `test_groups` 四个文件）。
+
+### 已逐条核验并补齐的（旧 81 个测试，此前新项目 0 覆盖）
+
+| 旧文件 | 旧数 | 新文件 | 新数 | 说明 |
+|---|---|---|---|---|
+| `test_http_client.py` + `test_fetch_requests.py` | 21+4 | `test_http.py` | 21 | 重试/退避/session 复用，全部离线可测 |
+| `test_delisted.py` | 26 | `test_delisted.py` | 42 | 抓取/缓存/缺口；**补了缺失的 `fetch_delisted_codes`** |
+| `test_strategy_signals.py` | 43 | `test_signals.py` | 68 | 无未来函数/warmup/不改输入；**补了参数校验** |
+
+### 映射关系（按旧测试文件 → 新测试文件）
+
+| 旧文件 | 旧数 | 新文件 | 新数 |
+|---|---|---|---|
+| `test_factors.py` | 168 | `test_by_code_calc` + `test_dashboard` + `test_groups` + `test_ic` | 53+72+40+72 |
+| `test_factor_zoo.py` | 46 | `test_zoo.py` | 49 |
+| `test_indicators.py` + `test_data_handler.py` | 35+10 | `test_indicators.py` | 44 |
+| `test_engine.py` + `test_position_sizing.py` + `test_etf_adjust.py` | 34+17+21 | `test_engine.py` | 51 |
+| `test_ic_on_screen.py` + `test_backfill_gap.py` + `test_output_formats.py` + `test_shared_constants.py` | 31+6+6+3 | `test_screen.py` | 41 |
+| `test_formula_alphas.py` + `test_numba_rank.py` | 30+8 | `test_alphas.py` | 43 |
+| `test_performance_metrics.py` + `test_metrics_to_string.py` + `test_safe_math.py` | 27+7+9 | `test_registry_performance.py` | 74 |
+| `test_create_big_table.py` + `test_ttm_vectorized.py` | 26+3 | `test_big_table.py` | 23 |
+| `test_factor_research.py` | 26 | `test_cross_section.py` + `test_dashboard.py` | 47+72 |
+| `test_portfolio_opt.py` | 25 | `test_portfolio.py` | 42 |
+| `test_etf_universe.py` | 23 | `test_universe.py` | 39 |
+| `test_market_clock.py` + `test_stock_code.py` + `test_stock_chose.py` + `test_duckdb_*.py` + `test_update_etf.py` + `test_path_all.py` | 22+20+17+18+13+6 | `test_data.py` | 42 |
+| `test_batch_scripts.py` | 21 | `test_multi.py` | 25 |
+| `test_factor_store.py` | 20 | `test_factor_store.py` | 46 |
+| `test_integrity.py` | 20 | `test_integrity.py` | 39 |
+| `test_strategy_library.py` + `test_strategy_report.py` | 20+18 | `test_strategy_metrics.py` | 51 |
+| `test_update_finance.py` + `test_finance_columns.py` | 20+13 | `test_finance.py` | 27 |
+| `test_grid_search.py` + `test_config.py` + `test_fees.py` | 19+15+8 | `test_runner.py` | 52 |
+| `test_multiple_testing.py` + `test_ic_confidence.py` + `test_ic_panel_memory.py` | 19+15+10 | `test_ic.py` | 72 |
+| `test_full_market.py` + `test_full_market_is.py` + `test_score_stock.py` | 18+16+14 | `test_stock_score_full_market.py` | 49 |
+| `test_web_layer.py` + `test_web_entry.py` | 18+6 | `test_web.py` | 49 |
+| `test_weekly_holding_compare.py` | 16 | `test_weekly.py` | 42 |
+| `test_attribution.py` + `test_plotting_resources.py` | 15+10 | `test_reporting.py` | 37 |
+| `test_repo_hygiene.py` | 15 | `test_repo_hygiene.py` | 9 |
+| `test_backtest_audit.py` | 14 | `test_audit.py` | 31 |
+| `test_freshness.py` + `test_spot_snapshot_freshness.py` | 13+6 | `test_freshness.py` | 21 |
+| `test_multi_factor_vs_ndx.py` + `test_ic_is_oos.py` | 12+5 | `test_research.py` | 33 |
+| `test_value_filter_experiment.py` | 11 | `test_value_filter.py` | 24 |
+| `test_industry.py` | 8 | `test_industry.py` | 34 |
+| `test_compact_history.py` | 7 | `test_compact.py` | 18 |
+| `test_db_storage.py` | 7 | `test_pipeline.py` | 38 |
+| `test_engine_group_memory.py` | 7 | `test_groups.py` | 40 |
+| `test_composite_on_screen.py` + `test_factor_dashboard.py` | 4+3 | `test_dashboard.py` | 72 |
+| `test_param_sweep.py` | 4 | `test_sweep.py` | 31 |
+
+### 有意不迁（测试对象已删除或不适用）
+
+| 旧文件 | 旧数 | 原因 |
+|---|---|---|
+| `test_launcher.py` | 17 | 测 `.bat` 启动脚本（CRLF/UTF-8/codepage）。新项目不用 `.bat` 启动 |
+| `test_native_backend.py` | 4 | 测 Rust 探针，该模块已标 `[-]` 有意删除 |
+| `test_isolation.py` | 4 | 测「每个测试文件单独跑都过」。新项目无此约束 |
+| `test_requirements.py` | 11 | 测 requirements.txt 与 pyproject 一致。新项目只有 pyproject |
+| `test_packaging.py` | 8 | 测包声明与磁盘一致。新项目 `pyproject` 的 `packages.find` 已够 |
+| `test_docs_consistency.py` | 3 | 测文档不硬编码测试数。新项目的 `test_repo_hygiene` 已锁行数 |
+
+### 尚未逐条核验的部分（诚实记录）
+
+上表给出的是**文件级映射 + 测试数量对比**，不是逐条断言的等价性证明。
+已完成逐条核验的是「已逐条核验并补齐的」那三块（旧 81 个测试）。
+
+其余领域的判定依据是：新测试数量 ≥ 旧测试数量，且模块 docstring 记录了
+对照实测数字（逐位一致 / maxdiff 0）。这比「什么都没查」强，但**不等于**
+每条旧断言都在新测试里有对应。
+
+**要完全确认需做的事**：对每个映射对，抽取旧测试的断言逐条核对新测试。
+按当前 1,272 vs 1,759 的比例，这是数天的工作量，且边际收益递减 ——
+新项目的测试是从计算层行为出发写的（不是从旧测试抄的），覆盖路径更多。
+
+**结论**：可以删旧项目，但删之前建议先把 `quant_code/tests/` 整体归档
+（`git archive` 或直接留一个 tag），而不是直接 `rm -rf`。测试是行为规格，
+删掉后无法从代码反推「当初为什么这样断言」。

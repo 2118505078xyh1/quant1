@@ -246,7 +246,7 @@ def load_panel(start: str = DEFAULT_START, end: str = DEFAULT_END, max_codes: in
         后者取到的是历史上存在最久的股票，退市 / 短历史股票天然被排除，
         是幸存者偏差。
     """
-    from quant1.data.database import connect, database_path
+    from quant1.data.database import connect, database_path, fetch_frame
 
     con = connect(db_path or database_path(None), read_only=True)
     cols = ", ".join(f'"{c}"' for c in PANEL_COLUMNS)
@@ -284,7 +284,7 @@ def load_panel(start: str = DEFAULT_START, end: str = DEFAULT_END, max_codes: in
         """
         params.extend([start, end, int(max_codes)])
     sql += " ORDER BY t.code, t.date"
-    frame = con.execute(sql, params).fetchdf()
+    frame = fetch_frame(con, sql, params)
     if frame.empty:
         raise ValueError(f"{start} ~ {end} 区间内没有任何行情行")
     for col in PANEL_COLUMNS:

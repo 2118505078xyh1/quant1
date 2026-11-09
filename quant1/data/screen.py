@@ -191,7 +191,7 @@ def screen_snapshot(
         pd.DataFrame: 列含 ``code`` / ``mv`` / ``PE`` / ``rk`` / ``pass_mv`` /
         ``pass_pe`` / ``selected``。
     """
-    from quant1.data.database import connect
+    from quant1.data.database import connect, fetch_frame
 
     n_sql = int(top_n) if (top_n is not None and int(top_n) > 0) else 10**9
     conds = []
@@ -216,7 +216,7 @@ def screen_snapshot(
         ORDER BY rk
     """
     try:
-        frame = con.execute(sql, [as_of]).fetchdf()
+        frame = fetch_frame(con, sql, [as_of])
     except Exception as exc:  # noqa: BLE001
         logger.warning("粗筛明细失败（%s）：%s: %s", as_of, type(exc).__name__, exc)
         return pd.DataFrame(columns=["code", "mv", "PE", "rk", "pass_mv", "pass_pe"])
@@ -270,7 +270,7 @@ def screened_long_frame(
         「库缺财务列」与「因子全都没用」是两回事，但两者都表现为空表时无法
         区分。降级后能算的因子照算，缺列的那些自然没值。
     """
-    from quant1.data.database import connect
+    from quant1.data.database import connect, fetch_frame
 
     n_sql = int(top_n) if (top_n is not None and int(top_n) > 0) else 10**9
     pe_pred = pe_predicate(pe_min, pe_max)
@@ -295,9 +295,7 @@ def screened_long_frame(
         return pd.DataFrame()
     select_cols = ", ".join(wanted)
 
-    try:
-        frame = con.execute(
-            f"""
+    sql = f"""
             WITH ranked AS (
                 SELECT {select_cols},
                        ROW_NUMBER() OVER (
@@ -311,9 +309,9 @@ def screened_long_frame(
             FROM ranked
             WHERE rk <= {n_sql} AND {pe_pred}
             ORDER BY code, date
-            """,
-            [start_date, end_date],
-        ).fetchdf()
+            """
+    try:
+        frame = fetch_frame(con, sql, [start_date, end_date])
     except Exception as exc:  # noqa: BLE001
         logger.warning("滚动粗筛失败（%s~%s）：%s: %s", start_date, end_date, type(exc).__name__, exc)
         return pd.DataFrame(columns=wanted)

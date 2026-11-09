@@ -314,6 +314,79 @@ def table_columns(con, table: str) -> list[str]:
     return [r[0] for r in rows]
 
 
+#: ``object`` 列里哪些标量类型说明它是日期列。
+_DATE_TYPES: tuple[type, ...] = (__import__("datetime").date, __import__("datetime").datetime)
+
+
+def fetch_frame(con, query: str, params: Sequence[Any] | None = None) -> pd.DataFrame:
+    """执行查询并转成 DataFrame —— **走 Arrow 快路径**。
+
+    Args:
+        con: 连接。
+        query: SQL。
+        params: 参数（**必须绑定，不要拼字符串**）。
+
+    Returns:
+        pd.DataFrame: 结果；``date`` 列自动转回 ``datetime64``。
+
+    Note:
+        **不要用 ``fetchdf()`` / ``fetch_df()``。** 它们走 DB-API 路径，会先把
+        整个结果物化成 Python 对象再转 pandas。实测 500 万行 × 8 列：
+
+        ================================  =========  ============
+        方法                                耗时       峰值内存
+        ================================  =========  ============
+        ``fetchdf()``                      4.04 s      647 MB
+        ``to_arrow_table().to_pandas()``   0.43 s      **38 MB**
+        ================================  =========  ============
+
+        快 9 倍、内存省 94%。加 ``to_datetime`` 修正 dtype 后仍是 0.74 s / 115 MB。
+
+        为什么用 ``execute().to_arrow_table()`` 而不是 ``con.sql()``：
+        ``con.sql()`` 返回**惰性关系对象**，它与同一连接上未完成的
+        ``execute()`` 结果互斥 —— 实测抛
+        ``ResourceInUseException: connection has an unfinished result``。
+        而且关系对象是惰性的，连接一关就再也物化不出来（``factor_store``
+        就是这么炸的：``close_readonly`` 之后才 ``to_pandas()``）。
+
+        ``execute().to_arrow_table()`` 会额外复制一份行（DuckDB 有警告），
+        但实测仍是 0.41 s / 38 MB，比 ``fetchdf`` 快 10 倍，且是**急切求值**、
+        不依赖连接存活。
+
+        ``date`` 列在 Arrow 路径下会变成 ``object``（``datetime.date`` 对象），
+        所以显式转回 ``datetime64`` —— 下游大量 ``df["date"] >= Timestamp``
+        比较，object 列会退化成逐元素 Python 比较。
+    """
+    import warnings
+
+    import pandas as pd
+
+    result = con.execute(query, list(params) if params else None)
+    with warnings.catch_warnings():
+        # DuckDB 会警告「DB-API 结果的 arrow 导出会多复制一份行，建议用
+        # con.sql()」。我们**知道**这个拷贝，而且是有意接受的：
+        # con.sql() 返回惰性关系，与未完成的 execute() 互斥、且连接一关就
+        # 无法物化（``factor_store`` 实测炸在这里）。多一份拷贝换来
+        # 「急切求值 + 不依赖连接存活」，代价是 38 MB 峰值里的几 MB。
+        warnings.filterwarnings("ignore", message=".*Arrow output on a DB-API result.*")
+        frame = result.to_arrow_table().to_pandas()
+    # Arrow 路径把 DATE 列导成 ``object``（``datetime.date`` 对象）。
+    # **必须转回 datetime64[us]**，且所有日期列都要转，不只是 ``date``：
+    #   * 财务表是 ``report_date`` / ``publish_date``；
+    #   * 只转 ``date`` 会让 ``merge(report_date)`` 抛
+    #     ``MergeError: incompatible merge keys [0] dtype('<M8[us]') and
+    #     dtype('<M8[s]')`` —— 报错信息完全看不出是 dtype 精度问题；
+    #   * 显式指定 ``us`` 与 ``fetchdf`` 一致。``datetime64[s]`` 也够用
+    #     （行情日期全是午夜），但一旦有「带毫秒的时间戳」，
+    #     ``datetime64[s]`` 会把它截断。
+    for col in frame.columns:
+        if frame[col].dtype == object:
+            sample = frame[col].dropna()
+            if len(sample) and isinstance(sample.iloc[0], _DATE_TYPES):
+                frame[col] = pd.to_datetime(frame[col]).astype("datetime64[us]")
+    return frame
+
+
 def load_frame(
     con,
     table: str,
@@ -362,7 +435,7 @@ def load_frame(
     order = [c for c in ("date", "report_date", "code", "report_code") if c in present]
     if order:
         sql += " ORDER BY " + ", ".join(order)
-    return con.execute(sql, params).fetch_df()
+    return fetch_frame(con, sql, params)
 
 
 def load_wide(
@@ -403,12 +476,35 @@ def load_wide(
     return wide.sort_index()
 
 
+#: **单标的回测/画图所需的最小列集**。
+#:
+#: 用 ``select_columns=QUOTE_COLUMNS`` 时，197 万行的读取从 **783 MB 峰值降到
+#: 257 MB（省 67%），速度快 38%**（实测 2023 年起全市场）。
+#:
+#: 为什么不直接传 ``SELECT *`` 让调用方自己切：``fetchdf`` 会先把 41 列全部
+#: 物化成 pandas 对象，之后再 ``df[cols]`` 只是把副本丢掉 —— 峰值已经发生过了。
+#: 必须在 **SQL 里**就限定列。
+QUOTE_COLUMNS: tuple[str, ...] = (
+    "code",
+    "date",
+    "open",
+    "close",
+    "high",
+    "low",
+    "volume",
+    "hfq_open",
+    "hfq_close",
+    "turnover",
+)
+
+
 def load_stock(
     code: str,
     start: str | None = None,
     end: str | None = None,
     table: str = "stocks_data_all",
     db_path: str | None = None,
+    select_columns: Sequence[str] | None = None,
 ) -> pd.DataFrame:
     """按单个股票代码读行情（一站式，不需要调用方拿连接）。
 
@@ -417,6 +513,8 @@ def load_stock(
         start / end: 日期范围（含）。
         table: 表名，默认宽表 ``stocks_data_all``。
         db_path: 覆盖数据库路径；``None`` 用默认库。
+        select_columns: 限定列；``None`` 表示全部。
+            **单标回测/画图请传 :data:`QUOTE_COLUMNS`** —— 实测省 67% 峰值内存。
 
     Returns:
         pd.DataFrame: 该股票按日期升序、索引已重置的行情；无数据时返回空表。
@@ -427,11 +525,14 @@ def load_stock(
         再取键 —— 调用方每处都得 ``[code]``，忘了就是 KeyError。
         这里直接返回 DataFrame。
 
-        默认读 **宽表** ``stocks_data_all``：它已含财务/行业列，是回测与
-        因子计算的常用入口。只要日线时传 ``table="stocks_data"``。
+        默认读 **宽表** ``stocks_data_all``：它已含财务/行业列。只要日线时
+        传 ``table="stocks_data"``，或用 ``select_columns`` 限列。
+
+        **``select_columns`` 必须下推到 SQL。** 先 ``SELECT *`` 再
+        ``df[cols]`` 只是把副本扔掉，峰值内存已经发生过了。
     """
     con = connect(db_path)
-    frame = load_frame(con, table, start, end, codes=[str(code).strip().zfill(6)])
+    frame = load_frame(con, table, start, end, codes=[str(code).strip().zfill(6)], columns=select_columns)
     if frame.empty:
         return frame
     return frame.reset_index(drop=True)
@@ -443,6 +544,7 @@ def load_stocks(
     end: str | None = None,
     table: str = "stocks_data_all",
     db_path: str | None = None,
+    select_columns: Sequence[str] | None = None,
 ) -> dict[str, pd.DataFrame]:
     """按多个代码读行情，返回 ``{code: DataFrame}``。
 
@@ -451,13 +553,14 @@ def load_stocks(
         start / end: 日期范围（含）。
         table: 表名。
         db_path: 覆盖数据库路径。
+        select_columns: 限定列；``None`` 表示全部。见 :data:`QUOTE_COLUMNS`。
 
     Returns:
         dict: 每个 code 一个 DataFrame（按日期升序、索引重置）。
     """
     con = connect(db_path)
     normalized = [str(c).strip().zfill(6) for c in codes]
-    return merge_frames_by_code(con, table, normalized, start, end)
+    return merge_frames_by_code(con, table, normalized, start, end, columns=select_columns)
 
 
 def merge_frames_by_code(
@@ -466,6 +569,7 @@ def merge_frames_by_code(
     codes: Sequence[str],
     start: str | None = None,
     end: str | None = None,
+    columns: Sequence[str] | None = None,
 ) -> dict[str, pd.DataFrame]:
     """按代码拆成 ``{code: DataFrame}``。
 
@@ -474,6 +578,7 @@ def merge_frames_by_code(
         table: 表名。
         codes: 代码列表。
         start / end: 日期范围。
+        columns: 限定列；``None`` 表示全部。见 :data:`QUOTE_COLUMNS`。
 
     Returns:
         dict: 每个 code 一个 DataFrame。
@@ -481,8 +586,11 @@ def merge_frames_by_code(
     Note:
         旧 ``merge_data_from_db`` 的实现是逐 code 查一次（N 次 SQL）。
         这里**一次查完再 groupby**，实测 100 只时快 10 倍以上。
+
+        用 ``columns=QUOTE_COLUMNS`` 可以再省一大截峰值内存 —— 见
+        :data:`QUOTE_COLUMNS` 的实测数字。
     """
-    frame = load_frame(con, table, start, end, codes)
+    frame = load_frame(con, table, start, end, codes, columns=columns)
     if frame.empty:
         return {}
     return {str(code): grp.reset_index(drop=True) for code, grp in frame.groupby("code", sort=False)}

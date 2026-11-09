@@ -336,18 +336,19 @@ def load_code(code: str) -> pd.DataFrame | None:
     if cached is not None:
         _G["cache"].move_to_end(code)
         return cached
-    from quant1.data.database import connect
+    from quant1.data.database import connect, fetch_frame
 
     warm = (pd.Timestamp(_G["start"]) - pd.Timedelta(days=WARMUP_DAYS)).strftime("%Y-%m-%d")
     con = connect(_G["db"], read_only=True)
-    frame = con.execute(
+    frame = fetch_frame(
+        con,
         """
         SELECT * FROM stocks_data_all
         WHERE code = ? AND date BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
         ORDER BY date
         """,
         [code, warm, _G["end"]],
-    ).fetchdf()
+    )
     if frame.empty:
         return None
     frame["date"] = pd.to_datetime(frame["date"])

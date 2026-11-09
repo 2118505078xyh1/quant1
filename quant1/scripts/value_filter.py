@@ -132,7 +132,7 @@ def load_finance_panel(start: str, end: str, db_path: str | None = None) -> pd.D
         披露日的行会在 ``merge_asof`` 里参与匹配，把「不知道什么时候披露」
         当成「很早就披露了」。
     """
-    from quant1.data.database import connect
+    from quant1.data.database import connect, fetch_frame
 
     quoted = ", ".join(f'"{src}" AS {dst}' for src, dst in FIN_COLUMNS.items())
     warm = (pd.Timestamp(start) - pd.Timedelta(days=FINANCE_WARMUP_DAYS)).strftime("%Y-%m-%d")
@@ -144,7 +144,7 @@ def load_finance_panel(start: str, end: str, db_path: str | None = None) -> pd.D
           AND publish_date <= ?
     """
     con = connect(db_path, read_only=True)
-    frame = con.execute(query, [warm, end]).fetchdf()
+    frame = fetch_frame(con, query, [warm, end])
     if frame.empty:
         raise ValueError("stocks_data_finance 在给定区间没有可用行")
     frame["code"] = frame["code"].astype(str)

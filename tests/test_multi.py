@@ -274,3 +274,52 @@ def test_describe_result_survives_attribution_failure() -> None:
 def test_use_utf8_streams_is_safe() -> None:
     """重定向到非 TextIOWrapper 时静默跳过。"""
     examples._use_utf8_streams()
+
+
+# ===========================================================================
+# 池崩溃 vs 全无数据：两条路径必须区分
+# ===========================================================================
+
+
+def test_no_data_returns_empty_not_error() -> None:
+    """**全部标的「无数据」是合法结果**，返回空表，不抛异常。
+
+    代码池里全是已退市代码时应该得到 0 行，而不是一个「失败」。
+    """
+    frame = multi.run_for_codes(["999999", "888888"], "双均线策略", {"short_period": 5, "long_period": 30}, max_workers=2)
+    assert frame.empty
+
+
+def test_pool_crash_raises_not_empty(monkeypatch) -> None:
+    """**池崩溃必须报错，不能返回空表。**
+
+    Windows ``spawn`` 要求入口脚本有 ``if __name__ == "__main__"`` 保护。
+    没有它时子进程全部异常终止，``future.result()`` 逐个抛
+    ``A process in the process pool was terminated abruptly``。
+
+    若这里返回空表，调用方看到「0 行结果」而不是报错 —— 与「确实没有合格
+    标的」在现象上完全一样，而两者的处置方式相反。实测踩过：40 只全部失败
+    却「安静」返回 0 行。
+    """
+    import quant1.strategy.multi as M
+
+    def boom(*_a, **_k):
+        raise RuntimeError("A process in the process pool was terminated abruptly")
+
+    # 在**主进程**里让提交失败，模拟子进程崩溃
+    monkeypatch.setattr(M, "_backtest_one_code", boom)
+    with pytest.raises(RuntimeError, match="异常终止"):
+        M.run_for_codes(["601898", "600519"], "双均线策略", {"short_period": 5, "long_period": 30}, max_workers=2)
+
+
+def test_no_data_sentinel_is_not_a_dict() -> None:
+    """``_NO_DATA`` 哨兵必须是标量，不能是 dict —— 否则会被当成有效结果。"""
+    assert not isinstance(multi._NO_DATA, dict)
+    assert isinstance(multi._NO_DATA, str)
+
+
+def test_partial_success_returns_the_good_rows() -> None:
+    """部分成功时返回成功的那些行（不因个别失败而整体报错）。"""
+    frame = multi.run_for_codes(["601898", "999999"], "双均线策略", {"short_period": 5, "long_period": 30}, max_workers=2)
+    assert len(frame) == 1
+    assert str(frame["code"].iloc[0]) == "601898"

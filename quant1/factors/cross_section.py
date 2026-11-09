@@ -378,37 +378,6 @@ def orthogonalize_factors(
     return pd.DataFrame(out, index=data.index, columns=[f"{k}_orth" for k in keys])
 
 
-def _cross_sectional_residual(x: np.ndarray, design: np.ndarray) -> np.ndarray:
-    """单截面 OLS 取残差（带截距，逐列容忍 NaN）。
-
-    Args:
-        x: 待中性化的因子值，可含 NaN。
-        design: 设计矩阵 ``(n, k)``，不含截距列（本函数内部补）。
-
-    Returns:
-        np.ndarray: 残差；有效样本不足时全 NaN。
-
-    Note:
-        先用**成对完整**样本估系数，再对全部样本算残差 —— 这样即使某些行缺
-        行业哑变量（如未分类股票），也不会把整列废掉。
-    """
-    n = x.size
-    if n == 0:
-        return x.copy()
-    ones = np.ones((n, 1))
-    full = np.column_stack([ones, design]) if design.size else ones
-    mask = np.isfinite(x) & np.isfinite(full).all(axis=1)
-    n_ok = int(mask.sum())
-    k = full.shape[1]
-    out = np.full(n, np.nan)
-    # 自由度：需要比参数个数多至少 2 个点
-    if n_ok < k + 2:
-        return out
-    coef, *_ = np.linalg.lstsq(full[mask], x[mask], rcond=None)
-    out[mask] = x[mask] - full[mask] @ coef
-    return out
-
-
 def neutralize_factors(
     data: pd.DataFrame,
     specs: Sequence[FactorSpec],

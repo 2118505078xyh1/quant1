@@ -245,7 +245,7 @@ def run_score(job: Job) -> dict[str, Any]:
     Raises:
         ValueError: 数据库最新交易日无截面数据。
     """
-    from quant1.data.database import connect
+    from quant1.data.database import connect, fetch_frame
     from quant1.factors.stock_score import SCORED_FACTORS, consensus_picks, score_stock_mean_std, score_stock_rank
 
     params = job.params
@@ -262,7 +262,7 @@ def run_score(job: Job) -> dict[str, Any]:
         WHERE date = (SELECT MAX(date) FROM stocks_data_all)
     """
     con = connect(None, read_only=True)
-    df = con.execute(sql).fetchdf()
+    df = fetch_frame(con, sql)
     if df.empty:
         raise ValueError("数据库最新交易日无截面数据")
 

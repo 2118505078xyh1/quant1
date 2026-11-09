@@ -62,7 +62,7 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-from quant1.data.database import close_readonly, connect
+from quant1.data.database import close_readonly, connect, fetch_frame
 from quant1.data.schema import (
     ALL_FACTOR_DDL,
     FACTOR_IC_CI_COLUMNS,
@@ -402,7 +402,7 @@ def load_redundant_pairs(db_path: str | None = None, *, latest_only: bool = True
     if latest_only:
         sql += f" WHERE computed_at = (SELECT max(computed_at) FROM {TABLE_FACTOR_REDUNDANCY})"
     sql += " ORDER BY abs(corr) DESC"
-    return con.execute(sql).fetch_df()
+    return fetch_frame(con, sql)
 
 
 # --------------------------------------------------------------------------
@@ -555,7 +555,7 @@ def load_factor_reports(
     if conditions:
         sql += " WHERE " + " AND ".join(conditions)
     sql += " ORDER BY top_excess DESC NULLS LAST"
-    return con.execute(sql, params).fetch_df()
+    return fetch_frame(con, sql, params)
 
 
 # --------------------------------------------------------------------------
@@ -793,7 +793,7 @@ def load_ic_table(db_path: str | None = None, *, latest_only: bool = True, freq:
     if conditions:
         sql += " WHERE " + " AND ".join(conditions)
     sql += " ORDER BY abs(ic) DESC NULLS LAST"
-    return con.execute(sql, params).fetch_df()
+    return fetch_frame(con, sql, params)
 
 
 # --------------------------------------------------------------------------

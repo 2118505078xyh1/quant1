@@ -164,7 +164,16 @@ def run_sma_grid(
     return pd.DataFrame(rows)
 
 
-def _backtest_one_code(code: str, strategy_name: str, params: Mapping[str, Any]) -> dict[str, Any] | None:
+#: 子进程返回值里的「无数据」标记。
+#:
+#: 与 ``None``（其他失败）区分开：全部标的都「无数据」是**合法**结果
+#: （例如代码池里全是已退市代码），应返回空表；而全部任务**异常终止**
+#: （Windows 缺 ``if __name__ == "__main__"`` 保护）必须报错 —— 那时
+#: ``future.result()`` 抛异常，与「无数据」是两条完全不同的路径。
+_NO_DATA = "__no_data__"
+
+
+def _backtest_one_code(code: str, strategy_name: str, params: Mapping[str, Any]) -> dict[str, Any] | str | None:
     """子进程入口：只收 code + 参数，自行查库后跑回测。
 
     Args:
@@ -186,13 +195,13 @@ def _backtest_one_code(code: str, strategy_name: str, params: Mapping[str, Any])
         的**，定位比本地难得多。这里先记完整 traceback。
     """
     try:
-        from quant1.data.database import load_stock
+        from quant1.data.database import QUOTE_COLUMNS, load_stock
         from quant1.strategy.runner import run_backtest
 
-        frame = load_stock(code, start=warmup_start_date(DEFAULT_START_DATE), end=DEFAULT_END_DATE)
+        frame = load_stock(code, start=warmup_start_date(DEFAULT_START_DATE), end=DEFAULT_END_DATE, select_columns=QUOTE_COLUMNS)
         if frame is None or frame.empty:
             logger.warning("%s 无数据，跳过", code)
-            return None
+            return _NO_DATA
         result = run_backtest(code, strategy_name, dict(params), DEFAULT_START_DATE, DEFAULT_END_DATE, bench=None, frame=frame)
         metrics = dict(result.metrics)
         metrics["code"] = code
@@ -237,11 +246,13 @@ def run_for_codes(
         return pd.DataFrame()
 
     if sequential or len(codes) == 1:
-        rows = [row for row in (_backtest_one_code(c, strategy_name, params) for c in codes) if row is not None]
+        rows = [row for row in (_backtest_one_code(c, strategy_name, params) for c in codes) if isinstance(row, dict)]
         return pd.DataFrame(rows)
 
     workers = min(len(codes), os.cpu_count() or 1, max_workers or MAX_WORKERS)
     rows: list[dict[str, Any]] = []
+    n_crashed = 0
+    n_no_data = 0
     with ProcessPoolExecutor(max_workers=workers, initializer=setup_logging_for_process) as executor:
         futures = {executor.submit(_backtest_one_code, code, strategy_name, params): code for code in codes}
         for future in as_completed(futures):
@@ -250,13 +261,34 @@ def run_for_codes(
                 row = future.result()
             except Exception as exc:
                 logger.error("%s 的回测任务异常: %s", code, exc)
+                n_crashed += 1
                 continue
-            if row:
+            if isinstance(row, dict):
                 rows.append(row)
-    if not rows:
-        logger.warning("所有回测任务均未返回有效结果")
-        return pd.DataFrame()
-    return pd.DataFrame(rows)
+            elif row == _NO_DATA:
+                n_no_data += 1
+    if rows:
+        return pd.DataFrame(rows)
+    if n_crashed:
+        # **池崩溃必须显式报错，不能返回空表。**
+        #
+        # Windows 的 ``spawn`` 要求入口脚本有 ``if __name__ == "__main__"``
+        # 保护 —— 没有它时每个子进程都会重新执行主模块，池里的任务**全部
+        # 异常终止**，``as_completed`` 逐个抛
+        # ``A process in the process pool was terminated abruptly``。
+        # 若这里返回空表，调用方看到的是「0 行结果」而不是报错，
+        # 与「确实没有合格标的」在现象上完全一样 —— 而两者的处置方式相反。
+        #
+        # 实测：不写保护时 40 只全部失败、0 行；加上保护后 40/40 成功。
+        raise RuntimeError(
+            f"{n_crashed}/{len(codes)} 个回测任务异常终止（共 {len(codes)} 个）。"
+            "最常见原因是入口脚本缺少 ``if __name__ == '__main__':`` 保护 —— "
+            "Windows 用 spawn 启动子进程，没有保护会让每个子进程重新执行主模块。"
+            "若已有保护，请查看上面的逐条错误日志。"
+        )
+    # 走完全部 ``_NO_DATA``：代码池里确实没有可取数的标的。这是**合法**结果。
+    logger.info("%d 个标的全部无行情数据，返回空表", n_no_data)
+    return pd.DataFrame()
 
 
 def _summarize(frame: pd.DataFrame, **extra: Any) -> pd.Series:

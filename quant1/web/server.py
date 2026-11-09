@@ -162,7 +162,7 @@ def create_app() -> FastAPI:
         Raises:
             HTTPException: 库里查不到该代码时 404；查询失败时 500。
         """
-        from quant1.data.database import load_stock
+        from quant1.data.database import QUOTE_COLUMNS, load_stock
         from quant1.factors.indicators import calculate_indicators, normalize_params
 
         raw: dict[str, Any] | None = None
@@ -175,7 +175,7 @@ def create_app() -> FastAPI:
                 raw = decoded
         effective = normalize_params(raw)
 
-        frame = load_stock(code, start=start, end=end)
+        frame = load_stock(code, start=start, end=end, select_columns=QUOTE_COLUMNS)
         if frame is None or frame.empty:
             raise HTTPException(status_code=404, detail=f"库中查不到 {code} 的行情")
 

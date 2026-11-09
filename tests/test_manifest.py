@@ -42,6 +42,8 @@ def _result(tmp_path=None) -> BacktestResult:
         strategy_name="TEST@999999",
         code="999999",
         params={"short": np.int64(2), "long": 23, "threshold": float("inf"), "missing": pd.NaT},
+        initial_cash=100_000.0,
+        cost={"name": "万一免五", "buy": 0.0001, "sell": 0.0006, "impact_coeff": 0.0},
     )
 
 
@@ -49,10 +51,13 @@ def test_manifest_contains_reproducibility_fields() -> None:
     """代码版本、参数、数据区间、指标、指纹、产物都在。"""
     payload = build_manifest(_result(), artifacts={"png": "TEST.png"})
 
-    assert payload["manifest_version"] == 1
+    assert payload["manifest_version"] == 2
     assert payload["strategy"]["name"] == "TEST@999999"
     assert payload["strategy"]["code"] == "999999"
     assert payload["strategy"]["params"]["short"] == 2
+    assert payload["execution"]["initial_cash"] == 100_000.0
+    assert payload["execution"]["cost"]["impact_coeff"] == 0.0
+    assert payload["execution"]["cost"]["sell"] == pytest.approx(0.0006)
     assert payload["data"]["start"] == "2020-01-01T00:00:00"
     assert payload["data"]["end"] == "2020-01-05T00:00:00"
     assert payload["data"]["n_rows"] == 5

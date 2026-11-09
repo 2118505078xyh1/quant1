@@ -37,7 +37,9 @@ if TYPE_CHECKING:  # pragma: no cover
 logger = logging.getLogger(__name__)
 
 #: 清单格式版本。字段增删时递增，便于下游判断兼容性。
-MANIFEST_VERSION = 1
+#: * 1 —— 初始版本
+#: * 2 —— 增加 ``execution``（初始资金、成本假设）
+MANIFEST_VERSION = 2
 
 #: 无法推断基准资金时的兜底（项目默认回测资金）。
 DEFAULT_CAPACITY_CAPITAL = 50_000.0

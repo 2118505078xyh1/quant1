@@ -33,11 +33,24 @@ from __future__ import annotations
 
 import argparse
 import logging
-import math
 from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
+
+#: 从纯计算内核重新导出（**不要在这里重新实现**，理由见下方分节注释）。
+from quant1.factors.etf_core import FREQ_MONTHS as _FREQ_MONTHS
+from quant1.factors.etf_core import (
+    _run_rebalance,
+    _target_weights,
+    backtest,
+    backtest_with_weights,
+    corr_table,
+    metrics,
+    period_stats,
+    rebalance_dates,
+    rebalance_points,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +99,11 @@ TARGET_POOL = 20
 N_HOLD = 3
 
 #: 调仓频率 -> 每个月数。``1Y`` 是 12 个月，**不是** ``1M``。
-FREQ_MONTHS: dict[str, int] = {"1M": 1, "3M": 3, "6M": 6, "12M": 12, "1Y": 12}
+#:
+#: **唯一来源是 :data:`quant1.factors.etf_core.FREQ_MONTHS`** —— 这里重新
+#: 导出而不是再写一份字面量。两份各自演化就会出现「脚本认 1Y、内核不认」
+#: 这种只在命令行报错、库调用静默走默认值的分叉。
+FREQ_MONTHS: dict[str, int] = _FREQ_MONTHS
 
 #: 协方差回看交易日数。
 COV_LOOKBACK = 120
@@ -171,319 +188,16 @@ def load_panel(start: str | None = None, end: str | None = None) -> tuple[pd.Dat
 
 
 # --------------------------------------------------------------------------
-# 再平衡日
+# 纯计算内核已搬到 :mod:`quant1.factors.etf_core`
 # --------------------------------------------------------------------------
-
-
-def rebalance_dates(index: pd.DatetimeIndex, freq: str = "6M") -> list:
-    """算出再平衡日（每个周期的**最后一个**交易日）。
-
-    Args:
-        index: 交易日序列。
-        freq: ``"1M"`` / ``"3M"`` / ``"6M"`` / ``"12M"`` / ``"1Y"``。
-
-    Returns:
-        list: 再平衡日列表（含首日）。
-
-    Raises:
-        ValueError: ``freq`` 不支持。
-
-    Note:
-        用「该期间内最后一个交易日」而不是固定日历日 —— 6/30 或 12/31 可能是
-        周末 / 节假日，固定日历日会拿到一个不存在的价格。
-
-        **不能靠 pandas 的 period 别名**：``to_period("6M")`` 里的 ``M`` 是
-        **月**，它会把 6M 解析成**月度** period（实测输出 2021-11/2021-12/…，
-        即每月再平衡）；而 ``to_period("3Q")`` / ``"4Q"`` 会**静默退化成
-        ``2Q"``（实测三者输出完全相同）。这两个别名都不报错 —— 前者让
-        「半年再平衡」偷偷变成「每月再平衡」，后者让「年度再平衡」变「半年」。
-        所以这里自己按 ``月序号 // 周期月数`` 分组。
-
-        以 **2020-01** 为锚点做整数分组（跨年也不会断）。
-    """
-    if freq not in FREQ_MONTHS:
-        raise ValueError(f"freq 只支持 {sorted(FREQ_MONTHS)}，收到 {freq!r}")
-    if len(index) == 0:
-        return []
-    step = FREQ_MONTHS[freq]
-    idx = pd.DatetimeIndex(index)
-    grp = (idx.year * 12 + idx.month - 1 - (2020 * 12)) // step
-    out = [idx[0]]
-    for _, pos in pd.Series(range(len(idx)), index=grp).groupby(level=0):
-        last = idx[int(pos.iloc[-1])]
-        if last not in out:
-            out.append(last)
-    return sorted(out)
-
-
-def rebalance_points(dates: pd.DatetimeIndex, freq: str) -> list:
-    """算出调仓时点（每个周期的最后一个交易日）—— **不含首日**。
-
-    Args:
-        dates: 交易日序列。
-        freq: 同 :func:`rebalance_dates`。
-
-    Returns:
-        list: 调仓时点。
-
-    Note:
-        **不含首日** —— 旧 ``rebalance_points`` 直接按周期分组取每个周期的最后
-        一个交易日，第一个周期只取到它自己的末日（可能是当月末，不是
-        ``dates[0]``）。而 :func:`rebalance_dates` 是「首日 + 各周期末日」。
-
-        两者必须区分：建仓回测需要首日作为起点（第一笔买入发生在第 0 天），
-        走前选股不需要（第一期必须先有回看窗口，且首日不可能同时是调仓点）。
-    """
-    if freq not in FREQ_MONTHS:
-        raise ValueError(f"freq 只支持 {sorted(FREQ_MONTHS)}，收到 {freq!r}")
-    if len(dates) == 0:
-        return []
-    step = FREQ_MONTHS[freq]
-    idx = pd.DatetimeIndex(dates)
-    grp = (idx.year * 12 + idx.month - 1 - (2020 * 12)) // step
-    out = []
-    for _, pos in pd.Series(range(len(idx)), index=grp).groupby(level=0):
-        out.append(idx[int(pos.iloc[-1])])
-    return sorted(out)
-
-
-# --------------------------------------------------------------------------
-# 回测
-# --------------------------------------------------------------------------
-
-
-def _target_weights(cols: Sequence[str], weights: dict[str, float] | None, equal: bool = True) -> np.ndarray:
-    """把 ``{code: 权重}`` 归一化成与 ``cols`` 对齐的数组。
-
-    Args:
-        cols: 列顺序。
-        weights: 权重字典；``None`` 且 ``equal`` 时等权。
-        equal: ``weights is None`` 时是否等权；``False`` 则报错。
-
-    Returns:
-        np.ndarray: 归一化权重，和 = 1。
-
-    Raises:
-        ValueError: 权重和为 0，或 ``weights is None`` 且 ``equal=False``。
-    """
-    n = len(cols)
-    if weights is None:
-        if not equal:
-            raise ValueError("weights 不能为 None")
-        return np.full(n, 1.0 / n)
-    raw = np.array([float(weights.get(c, 0.0)) for c in cols], dtype=float)
-    total = float(raw.sum())
-    if total <= 0:
-        raise ValueError("权重和必须 > 0")
-    return raw / total
-
-
-def backtest(
-    px: pd.DataFrame,
-    weights: dict[str, float] | None = None,
-    rebalance: str = "6M",
-) -> pd.Series:
-    """按份额持有 + 定期重置金额的组合回测。
-
-    Args:
-        px: 复权收盘价宽表（index=date，columns=code）。
-        weights: ``code -> 权重``；``None`` 表示等权。权重会归一化。
-        rebalance: ``"1M"`` / ``"3M"`` / ``"6M"`` / ``"12M"`` / ``"none"``。
-
-    Returns:
-        pd.Series: 净值（起点 1.0）。
-
-    Raises:
-        ValueError: 有效价格不足 2 只。
-
-    Note:
-        **不是每日按权重加权收益率** —— 后者等价于每日再平衡，会把波动率
-        压低、夏普虚高（实测差异可达 0.1 以上）。这里按份额持有，只在
-        再平衡日把金额拉回目标权重。
-
-        ``px.dropna()`` 会**丢掉任何一列缺失的整行** —— 这是有意的：组合
-        回测要求所有标的同时有价，否则「某只停牌期间净值不变」会被当成
-        真实收益。代价是历史最短的那只决定了共同区间。
-    """
-    work = px.dropna()
-    if work.empty or work.shape[1] < 2:
-        raise ValueError("有效价格不足（至少 2 只）")
-    cols = list(work.columns)
-    w = _target_weights(cols, weights)
-
-    dates = work.index
-    reb = set() if rebalance == "none" else set(rebalance_dates(dates, rebalance))
-    prices0 = work.iloc[0].to_numpy(dtype=float)
-    shares = np.where(prices0 > 0, w / prices0, 0.0)
-
-    vals = []
-    for di, d in enumerate(dates):
-        p = work.iloc[di].to_numpy(dtype=float)
-        if di > 0 and d in reb:
-            total = float(np.sum(shares * p))
-            shares = np.where(p > 0, w * total / p, 0.0)
-        vals.append(float(np.sum(shares * p)))
-    nav = pd.Series(vals, index=dates)
-    return nav / nav.iloc[0]
-
-
-def backtest_with_weights(
-    px: pd.DataFrame, weights: dict[str, float] | None = None, rebalance: str = "6M", *, _rebalance_first: bool = False
-) -> tuple[pd.Series, pd.DataFrame]:
-    """同 :func:`backtest`，但**额外返回每次再平衡后的实际权重表**。
-
-    Args:
-        px: 复权收盘价宽表。
-        weights: ``code -> 权重``；``None`` 等权。
-        rebalance: 再平衡频率。
-
-    Returns:
-        tuple: ``(净值, 权重表)``。权重表列含 ``date`` 与各 code。
-
-    Raises:
-        ValueError: 有效价格不足 2 只。
-
-    Note:
-        与 :func:`backtest` 的差别只有「记不记权重」。旧项目为此写了两个
-        几乎相同的函数（``backtest_equal_weight`` 与 ``backtest``），
-        合并后走同一条循环。
-    """
-    work = px.dropna()
-    if work.empty or work.shape[1] < 2:
-        raise ValueError("有效价格不足（至少 2 只）")
-    cols = list(work.columns)
-    w = _target_weights(cols, weights)
-    n = len(cols)
-
-    dates = work.index
-    reb = set() if rebalance == "none" else set(rebalance_dates(dates, rebalance))
-    prices0 = work.iloc[0].to_numpy(dtype=float)
-    shares = np.where(prices0 > 0, w / prices0, 0.0)
-
-    nav_vals: list[float] = []
-    rows: list[dict] = []
-    for di, d in enumerate(dates):
-        p = work.iloc[di].to_numpy(dtype=float)
-        reb_today = di > 0 and d in reb
-        if reb_today:
-            total = float(np.sum(shares * p))
-            shares = np.where(p > 0, w * total / p, 0.0)
-        value = float(np.sum(shares * p))
-        nav_vals.append(value)
-        if d in reb:
-            # 事件标记行**只在真正的再平衡日**写（``di > 0``）——
-            # 首日虽然也在 ``reb_set`` 里，但那天只是建仓，不是再平衡。
-            #
-            # 这两行是旧实现的行为，**保留是为了对照**：它 concat 后事件行的
-            # code 列全是 NaN，看起来像坏数据。去掉会让权重表行数从 23 变 12，
-            # 与历史报告对不上。
-            if reb_today:
-                rows.append({"date": d, "rebalanced": True})
-            vals = shares * p
-            tot = float(vals.sum())
-            rows.append({"date": d, **{c: (float(v / tot) if tot > 0 else float("nan")) for c, v in zip(cols, vals, strict=True)}})
-
-    nav = pd.Series(nav_vals, index=dates)
-    del n
-    return nav / nav.iloc[0], pd.DataFrame(rows)
-
-
-# --------------------------------------------------------------------------
-# 指标
-# --------------------------------------------------------------------------
-
-
-def metrics(nav: pd.Series) -> dict[str, float]:
-    """净值 → 年化 / 夏普 / 最大回撤 / 卡玛 / 累计。
-
-    Args:
-        nav: 归一化净值（起点 1.0，**日频**）。
-
-    Returns:
-        dict: ``cagr`` / ``sharpe`` / ``max_dd`` / ``calmar`` / ``total``。
-        样本不足 3 个点时全部为 ``nan``。
-
-    Note:
-        夏普**不扣无风险利率**（与旧脚本一致，报告里要说明）。要扣 rf 请用
-        :func:`~quant1.metrics.performance` 的口径。
-
-        ``TRADING_DAYS_PER_YEAR`` 从 :mod:`quant1.metrics.performance` 取
-        （**244**），不写死 252 —— 旧项目有 244 与 252 两个值在同时使用，
-        同一个夏普换个模块就变 1.6%。
-    """
-    from quant1.metrics.attribution import cagr, max_drawdown
-    from quant1.metrics.performance import TRADING_DAYS_PER_YEAR
-
-    s = nav.dropna()
-    nan = float("nan")
-    if len(s) < 3:
-        return {"cagr": nan, "sharpe": nan, "max_dd": nan, "calmar": nan, "total": nan}
-    c = float(cagr(s))
-    dd = float(max_drawdown(s))
-    r = s.pct_change(fill_method=None).dropna()
-    sd = float(r.std(ddof=1))
-    sharpe = float(r.mean() / sd * math.sqrt(TRADING_DAYS_PER_YEAR)) if sd > 1e-12 else nan
-    return {
-        "cagr": c,
-        "sharpe": sharpe,
-        "max_dd": dd,
-        "calmar": c / abs(dd) if abs(dd) > 1e-9 else nan,
-        "total": float(s.iloc[-1] / s.iloc[0] - 1),
-    }
-
-
-def period_stats(nav: pd.Series, periods: pd.DataFrame) -> dict[str, float]:
-    """按期净值计算年化 / 夏普 / 回撤 —— **按实际持有天数**年化。
-
-    Args:
-        nav: 每期一个点的净值序列（index 是调仓日）。
-        periods: 走前回测的 ``periods`` 表（含 ``ret`` 列）。
-
-    Returns:
-        dict: ``cagr`` / ``sharpe`` / ``max_dd`` / ``calmar`` / ``n_days`` /
-        ``per_year``。
-
-    Note:
-        **不能直接套 :func:`metrics`** —— 它假设序列每个点是一天，用
-        ``sqrt(244)`` 年化。而走前净值只有 5~23 个点（年度调仓 5 期），
-        按 244 天放大后夏普会变成 3.98 / −6.99 这种荒谬数字。
-
-        正确做法：用**实际持有天数**算年化，用**每期收益**（不是日收益）
-        算夏普，并按其真实频率年化。
-
-        这是**期频夏普**，与日频夏普**不可直接比较** —— 报告里必须说明。
-
-        年化期数要用**整个回测区间的天数**，不能用净值首末点：净值序列
-        只有「每期一个点」，首末相隔 = (期数−1) 个周期，会系统性低估
-        （年度 5 期会算成 4 年 → ``per_year`` = 1.25 而非 1.0）。
-    """
-    from quant1.metrics.attribution import cagr, max_drawdown
-
-    s = nav.dropna()
-    nan = float("nan")
-    if len(s) < 2 or periods is None or periods.empty:
-        return dict.fromkeys(["cagr", "sharpe", "max_dd", "calmar", "n_days", "per_year"], nan)
-    c = float(cagr(s))
-    dd = float(max_drawdown(s))
-    span_days = (s.index[-1] - s.index[0]).days
-    n = len(periods)
-    per_year = n / (span_days / 365.25) if span_days > 0 else 1.0
-    r = periods["ret"].to_numpy(dtype=float)
-    sd = float(r.std(ddof=1)) if len(r) > 1 else 0.0
-    sharpe = float(r.mean() / sd * math.sqrt(per_year)) if sd > 1e-12 else nan
-    return {
-        "cagr": c,
-        "sharpe": sharpe,
-        "max_dd": dd,
-        "calmar": c / abs(dd) if abs(dd) > 1e-9 else nan,
-        "n_days": float(span_days),
-        "per_year": float(per_year),
-    }
-
-
-def corr_table(px: pd.DataFrame) -> pd.DataFrame:
-    """日收益相关矩阵。"""
-    return px.pct_change(fill_method=None).dropna().corr()
+#
+# 再平衡日 / 回测循环 / 指标 / 相关矩阵这些纯函数（无 IO、不依赖配置）现在住在
+# :mod:`quant1.factors.etf_core`，并在本文件**顶部重新导出**，因为既有调用点
+# （含 10 个测试与 ``scripts/`` 下的脚本）写的是 ``etf.backtest(...)`` /
+# ``E.rebalance_dates(...)``。
+#
+# 本文件保留的是**有副作用的那部分**：取数（DuckDB）、时点选池、配权、走前
+# 编排、CLI 与格式化输出。
 
 
 # --------------------------------------------------------------------------
@@ -1121,4 +835,7 @@ __all__ = [
     "run_walk_forward",
     "run_weighted_walk_forward",
     "weights_asof",
+    # 以下从 ``quant1.factors.etf_core`` 重新导出（保持向后兼容的公开面）
+    "_run_rebalance",
+    "_target_weights",
 ]

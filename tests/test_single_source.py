@@ -246,3 +246,64 @@ def test_elem_ops_expose_lookback() -> None:
     expr = E.ElemMax(E.Mean(E.Field("x"), 20), E.Field("y"))
     assert expr.lookback == 20
     assert E.ElemMin(E.Field("y"), E.Mean(E.Field("x"), 30)).lookback == 30
+
+
+# ===========================================================================
+# ETF 内核拆分
+# ===========================================================================
+
+
+def test_etf_script_reexports_core_instead_of_reimplementing() -> None:
+    """``scripts/etf.py`` 的回测符号必须是 ``factors/etf_core`` 的**同一对象**。
+
+    拆分后如果哪天有人在脚本里「顺手再写一份 backtest」（比如为了加个参数），
+    ``E.backtest`` 与 ``etf_core.backtest`` 就会分叉 —— 而分叉正是这次拆分
+    要消除的问题。用 ``is`` 断言可以精确拦住这种情况。
+    """
+    from quant1.factors import etf_core
+    from quant1.scripts import etf
+
+    for name in (
+        "backtest",
+        "backtest_with_weights",
+        "rebalance_dates",
+        "rebalance_points",
+        "metrics",
+        "period_stats",
+        "corr_table",
+        "_target_weights",
+        "_run_rebalance",
+    ):
+        assert getattr(etf, name) is getattr(etf_core, name), f"{name} 在脚本里被重新实现了"
+
+
+def test_etf_freq_months_single_source() -> None:
+    """``FREQ_MONTHS`` 必须是同一个 dict 对象，不是两份字面量。
+
+    两份各自演化会出现「脚本认 ``1Y``、内核不认」这种只在命令行报错、
+    库调用静默走默认值的分叉。
+    """
+    from quant1.factors import etf_core
+    from quant1.scripts import etf
+
+    assert etf.FREQ_MONTHS is etf_core.FREQ_MONTHS
+    assert etf_core.FREQ_MONTHS["1Y"] == etf_core.FREQ_MONTHS["12M"] == 12
+
+
+def test_etf_core_has_no_io_imports() -> None:
+    """``etf_core`` 是**纯计算内核**：不能 import 数据库 / 网络 / argparse。
+
+    这条守住拆分的理由本身 —— 如果内核又拉回 IO 依赖，「只想算个再平衡净值」
+    就还是得把 DuckDB 与 CLI 一起装进来。
+    """
+    text = (PACKAGE / "factors" / "etf_core.py").read_text(encoding="utf-8")
+    tree = ast.parse(text)
+    banned = ("argparse", "duckdb", "requests", "quant1.data", "urllib", "socket")
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.extend(a.name for a in node.names if a.name.startswith(banned))
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module.startswith(banned):
+                found.append(node.module)
+    assert not found, f"etf_core 不该依赖这些（它要保持纯计算）：{found}"

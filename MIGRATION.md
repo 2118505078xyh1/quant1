@@ -81,14 +81,14 @@
 | `[x]` | `cross_section.py` | 404 | `factors/cross_section.py` | 正交化 + 中性化（逐位一致） |
 | `[x]` | `factor_store.py` | 1040 | `factors/store.py` | 三张因子表（修 NaN 排序 bug） |
 | `[ ]` | `factor_dashboard.py` | 2173 | `factors/dashboard.py` | 看板（拆分） |
-| `[ ]` | `full_market.py` | 598 | `factors/full_market.py` | 全市场扫描 |
+| `[x]` | `full_market.py` | 598 | `factors/full_market.py` | 编排层（runner 待 dashboard） |
 | `[x]` | `group_engine.py` | 813 | `factors/groups.py` | 分组回测（含涨跌停掩码） |
 | `[x]` | `portfolio_opt.py` | 338 | `factors/portfolio.py` | 4 种权重方法（逐位一致） |
 | `[ ]` | `position_sizing.py` | 389 | `engine/sizing.py` | 仓位（已迁移） |
-| `[ ]` | `backtest_audit.py` | 276 | `factors/audit.py` | 回测审计 |
+| `[x]` | `backtest_audit.py` | 276 | `factors/audit.py` | 三道光卡（修 NaN KeyError） |
 | `[x]` | `etf_universe.py` | 442 | `factors/universe.py` | ETF 池（修 hfq 全空静默失效） |
 | `[-]` | `native_backend.py` | 113 | — | **有意删除**：Rust 探针，未进生产链路 |
-| `[ ]` | `score_stock.py` | 244 | `factors/scoring.py` | 打分 |
+| `[x]` | `score_stock.py` | 244 | `factors/stock_score.py` | 基本面打分（逐位一致） |
 
 ## 第六批：绩效与指标（`quant1/metrics/`）
 
@@ -171,8 +171,8 @@
 
 ## 当前进度
 
-- 已完成：**58 / 109 个文件**（另 2 个有意删除）
-- 已完成行数：约 19,502 / 34,657（**56.3%**）
-- 新项目实际代码：60 个文件 / 21,600 行（含新增拆分与增强）
-- 测试：**986 个通过 + 11 network 单独跑**（23 个测试文件 / 9,900 行）
-- 下一批：`factor_dashboard.py` 2173（拆分）/ `factor_calc.py` 1240 / `backtest_audit.py` 276 / `score_stock.py` 244
+- 已完成：**61 / 109 个文件**（另 2 个有意删除）
+- 已完成行数：约 20,620 / 34,657（**59.5%**）
+- 新项目实际代码：64 个文件 / 23,200 行（含新增拆分与增强）
+- 测试：**1,066 个通过 + 11 network 单独跑**（25 个测试文件 / 11,200 行）
+- 下一批：`factor_dashboard.py` 2173（拆分）/ `factor_calc.py` 1240 / `formula_kernels` 已删 / 脚本层 zoo 1597

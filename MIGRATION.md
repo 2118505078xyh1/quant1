@@ -132,9 +132,9 @@
 |---|---|---|---|---|
 | `[x]` | `factor_zoo.py` 面板/回测 | 1597 | `factors/zoo.py` | 面板+分位回测+IC（逐位一致） |
 | `[x]` | `ic_on_screen.py` | 314 | `scripts/screen.py` | 粗筛 IC（4 脚本合并） |
-| `[ ]` | `ic_is_oos.py` | 557 | `scripts/ic_is_oos.py` | IS/OOS |
+| `[x]` | `ic_is_oos.py` 核心 | 557 | `metrics/research.py` | IS/OOS + CAPM 归因（逐位一致） |
 | `[x]` | `composite_on_screen.py` | 515 | `factors/composite_backtest.py` | 组合回测（并入合成层） |
-| `[ ]` | `multi_factor_vs_ndx.py` | 576 | `scripts/vs_benchmark.py` | 对基准 |
+| `[x]` | `multi_factor_vs_ndx.py` 核心 | 576 | `metrics/research.py` | CAPM 归因（算法逐位一致） |
 | `[ ]` | `param_sweep.py` | 410 | `scripts/sweep.py` | 参数扫描 |
 | `[ ]` | `weekly_holding_compare.py` | 679 | `scripts/weekly.py` | 周度对比 |
 | `[ ]` | `value_filter_experiment.py` | 318 | `scripts/value_filter.py` | 价值过滤 |
@@ -175,13 +175,13 @@
 
 ## 当前进度
 
-- 已完成：**76 / 109 个文件**（另 2 个有意删除）
-- 行数：**30,805 / 36,158**（85.2%）
-- 测试：**1,421 个通过**（`-m 'not network'`），11 个网络测试跳过
+- 已完成：**78 / 109 个文件**（另 2 个有意删除）
+- 行数：**31,400 / 36,158**（86.8%）
+- 测试：**1,454 个通过**（`-m 'not network'`），11 个网络测试跳过
 - 对照测试：见 `tests/test_by_code_calc.py` / `test_dashboard.py` /
   `test_etf.py` / `test_zoo.py` / `test_pipeline.py` 的模块 docstring
   （每组都标了实测差异）
 - 新项目实际代码：78 个文件 / 35,000 行（含新增拆分与增强）
-- 下一步：脚本层（`weekly.py` 679、`vs_benchmark.py` 576、`ic_is_oos.py` 557、
-  `composite.py` 515、`sweep.py` 410、`value_filter.py` 318）/ Web 层（5 个文件
-  1,176 行）/ 顶层工具（`stock_code.py` 136）/ `cerebro.py` 剩余
+- 下一步：脚本层（`weekly.py` 679、`composite.py` 515、`sweep.py` 410、
+  `value_filter.py` 318）/ Web 层（5 个文件 1,176 行）/ 顶层工具
+  （`stock_code.py` 136）/ `cerebro.py` 剩余

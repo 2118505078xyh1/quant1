@@ -183,18 +183,37 @@ def load_etf_prices(codes: list[str], start: str, end: str) -> pd.DataFrame:
         红利类 ETF 因此被系统性低估，已在模块 docstring 说明。
     """
     from quant1.data.database import connect, fetch_frame
+    from quant1.data.price_fix import adjust_panel
 
     con = connect()
     placeholders = ", ".join(["?"] * len(codes))
     frame = fetch_frame(
         con,
-        f"SELECT date, code, close FROM etf_data WHERE code IN ({placeholders}) AND date BETWEEN ? AND ? ORDER BY date",
+        f"SELECT date, code, close, hfq_close FROM etf_data WHERE code IN ({placeholders}) AND date BETWEEN ? AND ? ORDER BY date",
         [*codes, start, end],
     )
     if frame.empty:
         return pd.DataFrame()
     frame["date"] = pd.to_datetime(frame["date"])
-    return frame.pivot(index="date", columns="code", values="close").sort_index()
+    for col in ("close", "hfq_close"):
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+
+    # **不能直接用原始 close。** 新浪不给 ETF 复权价（`hfq_close` 实测覆盖率
+    # 0.0000），而 ETF 会做份额折算/拆分 —— 不复权价出现巨大跳变，那不是
+    # 收益。实测 1691 只里 **234 只（13.8%）** 有 >15% 的跳变，共 410 次。
+    #
+    # 症状：513100（纳指100）直接读 close 会算出 2016-2025 年化 **1.80%**、
+    # 回撤 **−85.50%** —— 而真纳指是 18.85%/−35.56%。这个错误会同时毁掉
+    # 收益与相关性（三只中证1000 ETF 本该高度相关，实测两两只有 0.025~0.101，
+    # 于是聚类把它们当三个不同东西）。
+    #
+    # 用 `adjust_panel` 填 `hfq_*`；它带「比值白名单」二次确认，避免把
+    # 创业板 ETF 924 行情的连续 +20% 涨停误当折算修掉（旧项目踩过）。
+    adjusted = adjust_panel(frame[["code", "date", "close", "hfq_close"]])
+    n_fixed = int(adjusted.attrs.get("n_adjusted", 0))
+    if n_fixed:
+        print(f"  [份额折算] {n_fixed}/{len(codes)} 只标的被修复")
+    return adjusted.pivot(index="date", columns="code", values="hfq_close").sort_index()
 
 
 def core_nav(prices: pd.DataFrame, codes: list[str], weight_mode: str) -> pd.Series:

@@ -229,6 +229,36 @@ def is_money_or_bond(code: str) -> bool:
     return str(code).startswith(MONEY_BOND_PREFIXES)
 
 
+def count_split_jumps(con) -> tuple[int, int]:
+    """统计 ETF 表里未修的份额折算跳变。
+
+    Args:
+        con: 连接。
+
+    Returns:
+        tuple: ``(跳变次数, 涉及标的数)``。
+
+    Note:
+        **体检必须报这一项。** 实测 1691 只里 234 只（13.8%）有跳变，
+        不修会让收益与相关性同时出错。这里用与
+        :func:`~quant1.data.price_fix.detect_splits` 同一套判据
+        （含比值白名单），避免把真实涨跌停误报成折算。
+    """
+    from quant1.data.price_fix import detect_splits
+
+    rows = fetch_frame(con, "SELECT code, date, close FROM etf_data ORDER BY code, date")
+    if rows.empty:
+        return 0, 0
+    rows["date"] = pd.to_datetime(rows["date"])
+    rows["close"] = pd.to_numeric(rows["close"], errors="coerce")
+    total = 0
+    for _code, grp in rows.groupby("code", sort=False):
+        hits = detect_splits(grp.sort_values("date")["close"])
+        total += len(hits)
+    n_codes = int(rows["code"].nunique())
+    return total, n_codes
+
+
 def count_etf_classes(frame: pd.DataFrame) -> tuple[int, int]:
     """统计权益类 / 货币债券类 ETF 的只数。
 
@@ -292,8 +322,13 @@ def main() -> int:
     # ---- ETF 数据质量（体检必查项）----
     n_equity, n_money = count_etf_classes(etf_rows)
     hfq_cover = float(etf_rows["hfq_close"].notna().mean()) if "hfq_close" in etf_rows.columns else 0.0
+    n_split, n_split_codes = count_split_jumps(con)
     print("数据质量巡检：")
-    print(f"  * etf_data.hfq_close 覆盖率：{hfq_cover:.4f}  " + ("[严重] 所有相关性/组合结论都基于不复权价" if hfq_cover < 0.5 else "[OK]"))
+    print(f"  * etf_data.hfq_close 覆盖率：{hfq_cover:.4f}  " + ("[严重] 库里这一列全空" if hfq_cover < 0.5 else "[OK]"))
+    print("      → 但这**不影响**收益计算：`data.etf.load_etf_prices()` 会用 close 做")
+    print("        份额折算修复后再返回。**不要自己 SELECT close** —— 那会得到")
+    print("        513100 年化 1.80% / 回撤 -85.50%（真值 19.57% / -28.57%）。")
+    print(f"  * 份额折算跳变：{n_split} 次 / {n_split_codes} 只  " + ("[需修]" if n_split else "[OK]"))
     print(f"  * 货币/债券类 ETF：{n_money} 只（按成交额排序会**全部选中它们**，年化约 2%）")
     print(f"  * 权益类 ETF：{n_equity} 只")
     print()

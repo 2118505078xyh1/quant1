@@ -187,6 +187,136 @@ def load_etf(
     return db.load_frame(con, TABLE_ETF, start, end, codes)
 
 
+#: 判定「份额折算未修」的单日跳变阈值。与 :data:`quant1.data.price_fix.SPLIT_THRESHOLD` 一致。
+SPLIT_ALERT_THRESHOLD = 0.15
+
+
+def load_etf_prices(
+    con,
+    codes: Sequence[str] | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    value_col: str = "hfq_close",
+    repair: bool = True,
+    warn: bool = True,
+) -> pd.DataFrame:
+    """**ETF 价格的唯一入口** —— 读宽表并强制修复份额折算。
+
+    Args:
+        con: 连接。
+        codes: 限定代码。
+        start / end: 日期范围。
+        value_col: 取值列。``hfq_close``（默认）或 ``close``。
+        repair: 是否做份额折算修复（默认 ``True``）。**不要关掉。**
+        warn: 检测到大跳变时是否记账 warning（默认 ``True``）。
+
+    Returns:
+        pd.DataFrame: 宽表（index=date, columns=code）。表不存在或全空返回空表。
+
+    Note:
+        **为什么必须走这个函数，而不是自己 ``SELECT close``。**
+
+        新浪不给 ETF 复权价（``etf_data.hfq_close`` 实测覆盖率 **0.0000**），
+        而 ETF 会做份额折算/拆分 —— 不复权价会出现巨大跳变，**那不是收益**。
+        实测 1691 只里 **234 只（13.8%）** 有 >15% 跳变，共 410 次。
+
+        不修的后果（真实踩过，见 ``tests/test_core_satellite.py``）::
+
+            513100（纳指100）  年化 1.80% / 回撤 -85.50%   <- 错
+            真纳指              年化 18.85% / 回撤 -35.56%
+
+        **这个错误会同时毁掉收益与相关性**：三只中证1000 ETF 本该高度相关，
+        实测两两只有 0.025~0.101，于是聚类把它们当三个不同的东西选进池子。
+
+        修复用 :func:`~quant1.data.price_fix.adjust_panel` —— 它带**比值白名单**
+        二次确认，不会把创业板 ETF 924 行情的连续 +20% 涨停误当折算修掉
+        （旧项目踩过：区间涨幅从 90% 被压到 58%）。
+
+        若 ``value_col="close"`` 且调用方明确要「原始不复权价」，仍可通过
+        ``repair=False`` 拿到 —— 但那种情况下本函数会**强制告警**，
+        因为下游几乎必然会算错。
+    """
+    import pandas as pd
+
+    from quant1.data import database as _db
+    from quant1.data.price_fix import SPLIT_THRESHOLD, adjust_panel, detect_splits
+
+    if not _db.table_exists_quiet(con, TABLE_ETF):
+        logger.info("表 %s 不存在（还没跑过 ETF 入库），返回空表", TABLE_ETF)
+        return pd.DataFrame()
+
+    cols = ["date", "code", "close", "hfq_close"]
+    if value_col not in cols:
+        cols = ["date", "code", value_col]
+    frame = _db.load_frame(con, TABLE_ETF, start, end, codes, columns=cols)
+    if frame.empty:
+        return pd.DataFrame()
+
+    frame["date"] = pd.to_datetime(frame["date"])
+    for col in ("close", "hfq_close"):
+        if col in frame.columns:
+            frame[col] = pd.to_numeric(frame[col], errors="coerce")
+
+    if not repair:
+        logger.warning("load_etf_prices(repair=False)：返回未修份额折算的价格。" "ETF 折算跳变不是收益，用它算收益/相关性会系统性出错。")
+        # 请求的列全空时回退到 close —— 否则调用方拿到空表，
+        # 会以为「这段没数据」而不是「这一列没填」。
+        effective = value_col
+        if frame.get(value_col) is None or not frame[value_col].notna().any():
+            effective = "close" if frame.get("close") is not None and frame["close"].notna().any() else value_col
+            if effective != value_col:
+                logger.warning("load_etf_prices: %s 全为 NULL，回退到 close", value_col)
+        wide = frame.pivot_table(index="date", columns="code", values=effective)
+        return wide.sort_index()
+
+    # hfq_close 全空时用 close 作为修复的输入（库里就是这个状态）
+    source_col = "hfq_close" if frame.get("hfq_close") is not None and frame["hfq_close"].notna().any() else "close"
+    work = frame[["date", "code", source_col]].rename(columns={source_col: "close"})
+    work["hfq_close"] = work["close"]
+
+    if warn:
+        _warn_unrepaired(work, detect_splits, SPLIT_THRESHOLD)
+
+    fixed = adjust_panel(work)
+    n_fixed = int(fixed.attrs.get("n_adjusted", 0))
+    if n_fixed:
+        logger.info("load_etf_prices: %d / %d 只标的修了份额折算", n_fixed, frame["code"].nunique())
+    wide = fixed.pivot_table(index="date", columns="code", values="hfq_close")
+    return wide.sort_index()
+
+
+def _warn_unrepaired(frame: pd.DataFrame, detect_splits, threshold: float) -> None:
+    """检测未修的大跳变并记账 warning。
+
+    Args:
+        frame: 长表（``date`` / ``code`` / ``close``）。
+        detect_splits: :func:`quant1.data.price_fix.detect_splits`。
+        threshold: 跳变阈值。
+
+    Note:
+        这是**给「绕过本函数直接读库」的人准备的兜底**：即使有人自己写
+        SQL，只要他把结果喂进来也能看到告警。真正的保护是让
+        :func:`load_etf_prices` 成为唯一入口。
+    """
+    offenders: list[tuple[str, int]] = []
+    for code, grp in frame.groupby("code", sort=False):
+        series = grp.sort_values("date")["close"]
+        hits = detect_splits(series, threshold=threshold)
+        if hits:
+            offenders.append((str(code), len(hits)))
+    if offenders:
+        total = sum(n for _, n in offenders)
+        top = ", ".join(f"{c}({n})" for c, n in sorted(offenders, key=lambda x: -x[1])[:5])
+        logger.warning(
+            "检测到 %d 只 ETF 共 %d 次 >%.0f%% 的跳变（份额折算）：%s。"
+            "已自动修复；若你绕过了 load_etf_prices，请自己调 data.price_fix.adjust_panel。",
+            len(offenders),
+            total,
+            threshold * 100,
+            top,
+        )
+
+
 def list_etf_codes(con) -> list[str]:
     """列出库里已有的 ETF 代码。
 

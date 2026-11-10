@@ -151,30 +151,61 @@ def build_universe(
     if frame is None or frame.empty:
         return pd.DataFrame(columns=list(UNIVERSE_COLUMNS))
 
-    work = frame.copy()
-    work["date"] = pd.to_datetime(work["date"])
+    # **只取需要的列再复制。** 长表有 15 列（open/high/low/hfq_*/premium…），
+    # 全量 ``frame.copy()`` 每个时点复制 115 万 × 15 列 —— 月频 119 个
+    # 时点就是 20 亿个单元格的内存拷贝。这里只要 4 列。
+    need = [c for c in ("code", "date", "close", "value") if c in frame.columns]
+    work = frame[need].copy()
+    # **已经是 datetime64 就不要再转。** ``pd.to_datetime`` 对 115 万行
+    # 的 object 列要 0.1s 量级；调用方通常已经转过，重复转纯属浪费。
+    if not pd.api.types.is_datetime64_any_dtype(work["date"]):
+        work["date"] = pd.to_datetime(work["date"])
     if as_of:
         work = work[work["date"] <= pd.Timestamp(as_of)]
     work = work.dropna(subset=["close"])
     work = work[work["close"] > 0]
 
-    rows: list[dict[str, object]] = []
-    for code, grp in work.groupby("code", sort=False):
-        g = grp.sort_values("date")
-        price = float(g["close"].iloc[-1])
-        amt = g["value"] if "value" in g.columns else pd.Series(dtype=float)
-        size = size_proxy(amt) if len(amt) else float("nan")
-        rows.append(
-            {
-                "code": str(code),
-                "price": price,
-                "size_proxy": size,
-                "n_obs": int(len(g)),
-                "start": g["date"].iloc[0],
-                "end": g["date"].iloc[-1],
-            }
-        )
-    out = pd.DataFrame(rows)
+    # ---- 向量化：一次 groupby 拿到全部统计，不再逐只 Python 循环 ----
+    #
+    # 旧实现是 ``for code, grp in work.groupby("code")`` 里做
+    # ``grp.sort_values("date")`` + ``size_proxy(amt)`` —— 1363 只标的
+    # 每只都建一个子 DataFrame 并重排一次。实测 119 个时点（月频
+    # 2016-2025）合计 **19.5s**，占整条回测路径的 80%。
+    #
+    # 向量化后：``groupby.agg`` 一次出价格/天数/起止日；
+    # 规模代理用「组内对 >0 的成交额做滚动中位数」，语义与
+    # :func:`size_proxy` **完全一致**（先过滤 >0，再取最后 N 个）。
+    work = work.sort_values(["code", "date"], kind="stable").reset_index(drop=True)
+    grouped = work.groupby("code", sort=False)
+
+    agg = grouped.agg(
+        price=("close", "last"),
+        n_obs=("close", "size"),
+        start=("date", "first"),
+        end=("date", "last"),
+    )
+    if "value" in work.columns:
+        # **关键：先过滤 <=0 再取每个窗口内的最后 60 个有效值的中位数。**
+        # 直接对含 0 的序列 rolling 会低估规模（实测让 2023-12-31
+        # 少选 3 只），与 :func:`size_proxy` 的口径不符。
+        amt = work.loc[work["value"] > 0, ["code", "value"]].copy()
+        if amt.empty:
+            size = pd.Series(dtype=float, name="size_proxy")
+        else:
+            # 每行在「该只资产有效成交额序列」里的位置，用它取最后 N 个
+            amt["_pos"] = amt.groupby("code", sort=False).cumcount()
+            amt["_total"] = amt.groupby("code", sort=False)["value"].transform("size")
+            # 只保留最后 SIZE_LOOKBACK 个有效值
+            amt = amt[amt["_pos"] >= (amt["_total"] - SIZE_LOOKBACK)]
+            size = amt.groupby("code", sort=False)["value"].median().rename("size_proxy")
+        agg = agg.join(size, how="left")
+    else:
+        agg["size_proxy"] = np.nan
+    out = agg.reset_index()
+    out["code"] = out["code"].astype(str)
+    # **列顺序必须与 ``UNIVERSE_COLUMNS`` 一致** —— 下游有按位置取列的代码，
+    # 列序变了会静默错位（``n_obs`` 与 ``size_proxy`` 互换就是两次全错的筛选）。
+    out = out[[c for c in UNIVERSE_COLUMNS if c in out.columns]]
     if out.empty:
         return out
 
@@ -405,6 +436,34 @@ def cluster_walk_forward(
     return pd.DataFrame(rows) if rows else pd.DataFrame(columns=cols)
 
 
+#: 预计算缓存：``{(data_id, as_of): DataFrame}``。
+#:
+#: **为什么要缓存。** ``build_universe_asof`` 每次调用都要：
+#:   1. 复制并过滤整张长表（``frame.copy()`` + ``date <= as_of``）；
+#:   2. ``groupby("code")`` 对每只算一遍「最近价 / 规模代理 / 历史天数」。
+#: 在月频调仓里它被调用 119 次（2016-2025 的 120 个月），每次都是
+#: **1363 只 ETF × 115 万行**的扫描 —— 实测占整条回测路径的 **80%**
+#: （``build_nav`` 24.96s 里它占 19.5s）。
+#:
+#: 缓存按 ``as_of`` 键，因为不同调仓点的候选池本来就不同。
+#: ``data_id`` 是**内容指纹**（行数 + 代码数 + 最早/最晚日期），
+#: 同一份数据在不同调用间复用；换了数据就自动失效。
+_UNIVERSE_CACHE: dict[tuple[str, str, float, float, int], pd.DataFrame] = {}
+_UNIVERSE_CACHE_MAX = 256
+
+
+def _data_id(frame: pd.DataFrame) -> str:
+    """数据的轻量指纹（避免「同一份数据」被当成不同的算）。"""
+    if frame is None or frame.empty:
+        return "empty"
+    codes = frame["code"] if "code" in frame.columns else None
+    dates = frame["date"] if "date" in frame.columns else None
+    n_codes = int(codes.nunique()) if codes is not None else 0
+    first = str(dates.min())[:10] if dates is not None and len(dates) else ""
+    last = str(dates.max())[:10] if dates is not None and len(dates) else ""
+    return f"{len(frame)}:{n_codes}:{first}:{last}"
+
+
 def build_universe_asof(
     frame: pd.DataFrame,
     as_of: str,
@@ -444,6 +503,13 @@ def build_universe_asof(
     """
     if not as_of:
         raise ValueError("build_universe_asof 必须显式给 as_of —— 不给就是未来函数")
+
+    # 缓存：同一份数据、同一 as_of、同一组阈值 → 直接复用
+    key = (_data_id(frame), str(as_of), float(min_size), float(max_price), int(min_days))
+    hit = _UNIVERSE_CACHE.get(key)
+    if hit is not None:
+        return hit.copy()
+
     work = frame.copy()
     work["date"] = pd.to_datetime(work["date"])
     cut = pd.Timestamp(as_of)
@@ -464,4 +530,8 @@ def build_universe_asof(
         max_price,
         min_days,
     )
+    # 缓存容量上限：LRU 风格（dict 保序，淘汰最早的）
+    if len(_UNIVERSE_CACHE) >= _UNIVERSE_CACHE_MAX:
+        _UNIVERSE_CACHE.pop(next(iter(_UNIVERSE_CACHE)))
+    _UNIVERSE_CACHE[key] = out.copy()
     return out

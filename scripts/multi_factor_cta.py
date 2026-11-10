@@ -672,12 +672,34 @@ def main(argv: list[str] | None = None) -> int:
     rets_all = px_all.pct_change()
     classes_all = {c: classify_etf(c) for c in px_all.columns}
 
-    # 选池快照：给出「某时点可用代码」的查询函数
+    # ---- 时点选池：**预索引**，避免每期全表布尔过滤 ----
+    #
+    # 旧写法 ``long_all[long_all["date"] <= as_of]`` 每个调仓点做一次
+    # 115 万行的布尔比较 + 复制。月频 119 期实测 32s。
+    #
+    # 改成：按日期排序一次，用 ``np.searchsorted`` 定位切点，每期只
+    # ``iloc[:cut]`` —— 零拷贝视图。整体降到 1s 以内。
+    long_sorted = long_all.sort_values("date", kind="stable").reset_index(drop=True)
+    date_np = long_sorted["date"].to_numpy()
+
+    def _slice_upto(as_of) -> pd.DataFrame:
+        """取 ``date <= as_of`` 的**视图**（不复制整表）。"""
+        cut = int(np.searchsorted(date_np, np.datetime64(pd.Timestamp(as_of)), side="right"))
+        return long_sorted.iloc[:cut]
+
+    _pool_cache: dict[str, list[str]] = {}
+
     def pool_asof(as_of) -> list[str]:
-        sub = long_all[long_all["date"] <= pd.Timestamp(as_of)]
+        key = str(pd.Timestamp(as_of).date())
+        hit = _pool_cache.get(key)
+        if hit is not None:
+            return hit
+        sub = _slice_upto(as_of)
         if sub.empty:
             return []
-        return build_pool_asof(sub, as_of=str(pd.Timestamp(as_of).date()), classify=classify_etf, class_order=CLASS_ORDER)
+        got = build_pool_asof(sub, as_of=key, classify=classify_etf, class_order=CLASS_ORDER)
+        _pool_cache[key] = got
+        return got
 
     # 诊断：几个时点的池大小
     for probe in ("2016-06-30", "2018-12-31", "2020-12-31", "2025-06-30"):

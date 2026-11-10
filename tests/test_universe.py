@@ -414,3 +414,87 @@ def test_build_universe_asof_deterministic() -> None:
     a = universe.build_universe_asof(panel, "2021-06-30", min_days=100)
     b = universe.build_universe_asof(panel, "2021-06-30", min_days=100)
     assert list(a["code"]) == list(b["code"])
+
+
+# ===========================================================================
+# 性能优化：向量化 + 缓存（语义必须逐位一致）
+# ===========================================================================
+#
+# 2026-11 对 `build_universe` 做了向量化。旧实现是
+# `for code, grp in work.groupby("code")` 里做 `grp.sort_values("date")`
+# + `size_proxy(amt)` —— 1363 只标的每只建一个子 DataFrame 并重排一次。
+# 月频 119 个时点合计 19.5s，占整条回测路径的 80%。
+#
+# 改成 `groupby.agg` + 向量化的「>0 过滤 + 最后 60 个中位数」后，
+# 6 个真实时点的候选池**逐位一致**（代码集与规模值都相同）。
+
+
+def test_size_proxy_vectorized_matches_reference() -> None:
+    """**向量化规模代理与 :func:`size_proxy` 逐值一致。**
+
+    最容易错的地方：`size_proxy` 是「**先过滤 >0，再取最后 60 个**」，
+    不是「最后 60 行里的正值」。直接对含 0 的序列 rolling 会低估规模
+    （实测让 2023-12-31 少选 3 只）。
+    """
+    import numpy as np
+
+    rng = np.random.default_rng(7)
+    for trial in range(40):
+        n = int(rng.integers(20, 200))
+        amount = rng.uniform(1e5, 1e9, n)
+        # 掺入 0（停牌日）和 NaN
+        if trial % 3 == 0:
+            amount[rng.random(n) < 0.2] = 0.0
+        if trial % 5 == 0:
+            amount[rng.random(n) < 0.1] = np.nan
+        want = universe.size_proxy(pd.Series(amount))
+
+        # 向量化路径
+        frame = pd.DataFrame(
+            {
+                "code": ["x"] * n,
+                "date": pd.bdate_range("2020-01-01", periods=n),
+                "close": 10.0,
+                "value": amount,
+            }
+        )
+        out = universe.build_universe(frame, min_size=0.0, max_price=1e9, as_of=None)
+        got = float(out["size_proxy"].iloc[0]) if not out.empty else float("nan")
+        assert (np.isnan(want) and np.isnan(got)) or got == pytest.approx(want, rel=1e-12), f"trial {trial}"
+
+
+def test_universe_cache_returns_identical_result() -> None:
+    """**缓存命中与首次计算的结果必须相同**（且是副本，不是同一对象）。"""
+    universe._UNIVERSE_CACHE.clear()
+    frame = _etf_panel()
+    first = universe.build_universe_asof(frame, as_of="2020-12-31", min_size=0.0, max_price=1e9, min_days=0)
+    second = universe.build_universe_asof(frame, as_of="2020-12-31", min_size=0.0, max_price=1e9, min_days=0)
+    pd.testing.assert_frame_equal(first, second)
+    # 必须是副本 —— 调用方改动不能污染缓存
+    second.loc[:, "price"] = -1.0
+    third = universe.build_universe_asof(frame, as_of="2020-12-31", min_size=0.0, max_price=1e9, min_days=0)
+    assert (third["price"] > 0).all(), "缓存被调用方污染了"
+
+
+def test_universe_columns_order_is_stable() -> None:
+    """**列顺序必须与 ``UNIVERSE_COLUMNS`` 一致。**
+
+    下游有按位置取列的代码，`n_obs` 与 `size_proxy` 互换就是两次全错的
+    筛选 —— 这条在向量化时真的踩到过（测试当场失败）。
+    """
+    out = universe.build_universe(_etf_panel())
+    assert list(out.columns) == list(universe.UNIVERSE_COLUMNS)
+    out2 = universe.build_universe_asof(_etf_panel(), as_of="2020-12-31", min_size=0.0, max_price=1e9, min_days=0)
+    assert list(out2.columns)[: len(universe.UNIVERSE_COLUMNS)] == list(universe.UNIVERSE_COLUMNS)
+
+
+def test_universe_asof_rejects_no_as_of() -> None:
+    """``as_of=None`` 必须报错 —— 不给就是未来函数。"""
+    with pytest.raises(ValueError, match="as_of"):
+        universe.build_universe_asof(_etf_panel(), as_of="")
+
+
+def test_universe_asof_before_any_data() -> None:
+    """时点早于所有数据 → 明确报错，不静默返回空表。"""
+    with pytest.raises(ValueError, match="没有任何数据"):
+        universe.build_universe_asof(_etf_panel(), as_of="1990-01-01")

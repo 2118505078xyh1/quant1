@@ -67,6 +67,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -127,6 +128,7 @@ class PortfolioResult:
     days_offense: int = 0
     days_defense: int = 0
     days_cash: int = 0
+    rebalance_count: int = 0
 
 
 def _bump(mapping: dict[str, int], reason: Any) -> None:
@@ -217,18 +219,31 @@ class Book:
             raise RuntimeError(f"{date.date()} {code} 买入后现金为负：{self.cash:.6f}")
         return bool(filled)
 
-    def sell_all(self, code: str, date: pd.Timestamp, aligned: dict[str, pd.DataFrame]) -> int:
-        """卖出该标的全部可卖持仓；返回剩余股数。"""
+    def sell_amount(self, code: str, amount: float, date: pd.Timestamp, aligned: dict[str, pd.DataFrame]) -> int:
+        """卖出不超过 ``amount`` 元的持仓；返回剩余股数。
+
+        ``amount=inf`` 表示全部卖出（:meth:`sell_all` 的语义）。实际成交仍受
+        涨跌停、成交量上限与整手约束；卖不完的股数留在账本里。
+        """
         shares_before = int(self.shares.get(code, 0))
-        if shares_before <= 0:
-            return 0
+        if shares_before <= 0 or amount <= 0:
+            return shares_before
         if not self.can_trade(code, date, OrderSide.SELL, aligned):
             self.sell_blocked_days += 1
             return shares_before
         row = aligned[code].loc[date]
+        price = float(row["open"])
+        lot = self.exchange.rule.lot_size
+        if math.isinf(amount):
+            target = shares_before
+        else:
+            target = int(float(amount) / price / lot) * lot
+            target = min(target, shares_before)
+        if target <= 0:
+            return shares_before
         filled, failed = self.exchange.sell(
-            holdings={code: shares_before},
-            prices={code: float(row["open"])},
+            holdings={code: target},
+            prices={code: price},
             prev_closes={code: float(row["prev_close"])},
             volumes={code: float(row["volume"])},
         )
@@ -250,6 +265,26 @@ class Book:
         else:
             self.partial_sell_days += 1
         return int(self.shares.get(code, 0))
+
+    def sell_all(self, code: str, date: pd.Timestamp, aligned: dict[str, pd.DataFrame]) -> int:
+        """卖出该标的全部可卖持仓；返回剩余股数。"""
+        return self.sell_amount(code, float("inf"), date, aligned)
+
+    def value_at_open(self, codes: list[str], date: pd.Timestamp, aligned: dict[str, pd.DataFrame]) -> float:
+        """按当日开盘价估值（现金 + 持仓）；无开盘价时退到收盘价。"""
+        total = float(self.cash)
+        for code in codes:
+            shares = int(self.shares.get(code, 0))
+            if shares <= 0:
+                continue
+            row = aligned[code].loc[date]
+            price = float(row["open"])
+            if not (np.isfinite(price) and price > 0):
+                price = float(row["close"])
+            if not (np.isfinite(price) and price > 0):
+                raise ValueError(f"{date.date()} {code} 无有效价格，无法估值")
+            total += shares * price
+        return total
 
     def snapshot(self, date: pd.Timestamp, aligned: dict[str, pd.DataFrame]) -> tuple[float, float]:
         """返回 ``(总市值, 持仓市值)``；停牌日沿用最后收盘价。"""

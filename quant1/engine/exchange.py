@@ -368,13 +368,20 @@ class Exchange:
                 )
             amount = shares * px
             comm = self.cost.commission(amount, OrderSide.BUY)
-            if amount + comm > cash - spent:
+            # 整手向下取整后仍可能因佣金/最低佣金超出可用现金；一次只减
+            # 一手不够（预算贴着现金时，超出的可能是「佣金 + 尾差」）。
+            # 实测 2026-04-10 512890：预算 973,031.60，一手 236 元，
+            # 佣金 243 元，减一手后仍差 4.39 元 —— 旧实现只减一次就成交，
+            # 账本现金变负。这里循环到真的买得起为止。
+            while shares > 0 and amount + comm > cash - spent:
                 shares -= self.rule.lot_size
                 if shares <= 0:
-                    rejected.setdefault(code, RejectReason.NOT_ENOUGH_CASH)
-                    continue
+                    break
                 amount = shares * px
                 comm = self.cost.commission(amount, OrderSide.BUY)
+            if shares <= 0:
+                rejected.setdefault(code, RejectReason.NOT_ENOUGH_CASH)
+                continue
             trades.append(
                 _Trade(
                     date=None,
@@ -485,12 +492,14 @@ class Exchange:
             if shares <= 0:
                 continue
             px = prices.get(code, float("nan"))
-            ok, reason, slipped = self.tradable(
+            prev_close = prev_closes.get(code, float("nan"))
+            day_turnover = float(volumes.get(code, 0.0)) * px if px == px else 0.0
+            ok, reason, _ = self.tradable(
                 px,
-                prev_closes.get(code, float("nan")),
+                prev_close,
                 volumes.get(code, 0.0),
                 OrderSide.SELL,
-                impact_amount=shares * px if px == px else 0.0,
+                impact_amount=0.0,
             )
             if not ok:
                 failed[code] = reason
@@ -503,9 +512,20 @@ class Exchange:
                     failed[code] = RejectReason.VOLUME_LIMIT
                     continue
                 failed[code] = RejectReason.VOLUME_LIMIT
+            # 与 buy 对称：成交量上限截断后**按实际成交股数重定价**。
+            # 旧实现用「计划卖出股数」算冲击，薄量日会先把价格打到跌停，
+            # 再只成交 cap 那么多 —— 实测 159943 2019-01-30 计划卖 3500 股、
+            # 实际成交 400 股，卖出价被算成 7.53（当日最低 8.037），
+            # 凭空多扣 6.3% 冲击。计划量不是成交量，冲击只能按成交量算。
+            slipped = self.apply_slippage(
+                px,
+                OrderSide.SELL,
+                amount=sell_shares * px,
+                day_turnover=day_turnover,
+                prev_close=prev_close,
+            )
             amount = sell_shares * slipped
             comm = self.cost.commission(amount, OrderSide.SELL)
-            day_turnover = float(volumes.get(code, 0.0)) * px if px == px else 0.0
             trades.append(
                 _Trade(
                     date=None,

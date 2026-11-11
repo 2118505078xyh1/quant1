@@ -184,6 +184,29 @@ def test_buy_rejects_limit_up():
     assert hr.rejected["A"] is RejectReason.LIMIT_UP
 
 
+def test_buy_cash_check_loops_until_affordable():
+    """预算贴着现金时，佣金可能让「减一手」仍不够，必须继续减。"""
+    ex = Exchange(
+        rule=ExchangeRule(volume_limit_pct=None),
+        cost=CostProfile("t", buy=0.00025, sell=0.00025, min_commission=5.0),
+    )
+    trades, hr = ex.buy(
+        intent={"A": 500_000.0},
+        prices={"A": 1.0},
+        prev_closes={"A": 1.0},
+        volumes={"A": 1e12},
+        cash=500_000.0,
+        allow_refill=False,
+        absolute_budget=True,
+        reserve_ratio=0.0,
+    )
+    assert len(trades) == 1
+    trade = trades[0]
+    assert trade.shares == 499_800
+    assert trade.amount + trade.commission <= 500_000.0
+    assert hr.cash_left >= 0.0
+
+
 def test_sell_rejects_limit_down_and_keeps_holding():
     """跌停卖不出，必须返回原因（持仓由调用方保留）。"""
     ex = make_exchange(limit_pct=0.10)
@@ -245,6 +268,31 @@ def test_volume_limit_sets_reject_reason():
     )
     assert hr.rejected.get("A") is RejectReason.VOLUME_LIMIT
     assert hr.bought.get("A", 0) == 0
+
+
+def test_sell_cap_reprices_on_filled_shares_not_intended():
+    """卖出被成交量上限截断后，冲击必须按**实际成交股数**算。
+
+    旧实现拿「计划卖出股数」算二次冲击：计划 1000 股、cap 100 股时，
+    participation 被高估 10 倍，冲击高估 100 倍。薄量 ETF 上会把卖出价
+    直接打到跌停附近，再只成交 100 股 —— 成本凭空多扣。
+    """
+    ex = Exchange(
+        rule=ExchangeRule(volume_limit_pct=0.10),
+        cost=CostProfile("t", buy=0.0, sell=0.0, slippage=0.0, impact_coeff=0.1),
+    )
+    trades, failed = ex.sell(
+        holdings={"A": 1000},
+        prices={"A": 10.0},
+        prev_closes={"A": 10.0},
+        volumes={"A": 1000.0},  # cap = 100 股
+    )
+    assert failed["A"] is RejectReason.VOLUME_LIMIT
+    assert len(trades) == 1
+    assert trades[0].shares == 100
+    # participation = 100*10 / (1000*10) = 0.10 -> impact = 0.1*0.10^2 = 0.001
+    assert trades[0].price == pytest.approx(9.99)
+    assert trades[0].impact == pytest.approx(100 * 10.0 * 0.001)
 
 
 def test_slippage_moves_price_against_you():

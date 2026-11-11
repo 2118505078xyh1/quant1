@@ -2,7 +2,7 @@
 
 两个问题各自对应一组断言：
 
-1. **项目有几个因子** —— `registry` 是唯一权威，157 个；
+1. **项目有几个因子** —— `registry` 是唯一权威，160 个；
 2. **ETF 回测含不含分红** —— **不含**。`price_fix` 只修拆股/份额折算，
    库里也没有任何分红字段。
 """
@@ -23,10 +23,10 @@ PACKAGE = project_root() / "quant1"
 # ===========================================================================
 
 
-def test_registry_is_the_single_authority_with_157_factors() -> None:
-    """`registry()` 返回 **157** 个因子，三个来源之和必须相等。
+def test_registry_is_the_single_authority_with_160_factors() -> None:
+    """`registry()` 返回 **160** 个因子，三个来源之和必须相等。
 
-    这条锁住「101 + 动物园 + 因子库」其实是**同一个注册表的三部分**，
+    这条锁住「36 + alpha 101 + 动物园 23」其实是**同一个注册表的三部分**，
     不是三套并行系统。任何一处增删都会让这条红。
     """
     from collections import Counter
@@ -34,16 +34,16 @@ def test_registry_is_the_single_authority_with_157_factors() -> None:
     from quant1.factors import registry
 
     factors = registry.registry()
-    assert len(factors) == 157, f"registry 应有 157 个因子，实际 {len(factors)}"
+    assert len(factors) == 160, f"registry 应有 160 个因子，实际 {len(factors)}"
     by_source = Counter(f.source for f in factors)
-    assert by_source["builtin"] == 33
+    assert by_source["builtin"] == 36
     assert by_source["formula"] == 101
     assert by_source["zoo"] == 23
     assert sum(by_source.values()) == len(factors)
 
 
 def test_registry_ids_are_contiguous_and_unique() -> None:
-    """编号必须是 ``f1``~``f157`` 连续且不重复 —— 下游按编号引用。"""
+    """编号必须是 ``f1``~``f160`` 连续且不重复 —— 下游按编号引用。"""
     from quant1.factors import registry
 
     factors = registry.registry()
@@ -101,7 +101,7 @@ def test_dropped_duplicates_recorded() -> None:
 # ===========================================================================
 
 
-def test_all_157_factors_have_complete_metadata() -> None:
+def test_all_160_factors_have_complete_metadata() -> None:
     """**三种来源的元数据必须全部齐备** —— 这是「统一风格」的实际含义。
 
     统一不是「放一个文件」，而是 builtin / formula / zoo 三种不同表示

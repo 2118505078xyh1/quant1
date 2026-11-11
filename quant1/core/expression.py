@@ -683,6 +683,24 @@ def _rsquare_window(values) -> float:
     return _ols_window(values)[1]
 
 
+def _cv_window(values) -> float:
+    """窗口变异系数：``std(ddof=1) / |mean|``。
+
+    均值 ≈ 0（价格类因子不会，但收益/价差类会）时返回 NaN ——
+    CV 在均值过零时数学上无界，硬除会得到正负翻转的爆炸值。
+    """
+    import numpy as np
+
+    x = _finite(values)
+    x = x[np.isfinite(x)]
+    if x.size < 2:
+        return float("nan")
+    mean = float(np.mean(x))
+    if abs(mean) < 1e-12:
+        return float("nan")
+    return float(np.std(x, ddof=1) / abs(mean))
+
+
 def _resi_window(values) -> float:
     """窗口 OLS 最后一点的残差。"""
     return _ols_window(values)[2]
@@ -911,6 +929,32 @@ class Rsquare(_TimeSeriesOp):
     def evaluate(self, view: pd.DataFrame) -> pd.Series:
         """按 code 分组求滚动 R²。"""
         return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).apply(_rsquare_window, raw=True))
+
+
+class CV(_TimeSeriesOp):
+    """滚动变异系数（coefficient of variation）：``std(ddof=1) / |mean|``。
+
+    补齐「拟合优度 R² + 变异系数 CV」组合里的 CV —— R² 衡量趋势的
+    「干净程度」，CV 衡量「相对于水平的离散程度」。两者都无量纲，
+    可以直接进多因子合成的秩空间。
+
+    Note:
+        均值 ≈ 0 时为 NaN（见 :func:`_cv_window`）—— CV 在均值过零时
+        无界。价格类因子（如 ``hfq_close``）的均值恒正，不受影响；
+        收益类因子（如 ``RET1``）长期均值接近 0，**慎用于收益序列**。
+    """
+
+    op_name = "cv"
+
+    def __init__(self, child: Expression, window: int, min_periods: int | None = None) -> None:
+        """窗口至少 2（除数为均值，需要至少两点才能算 std）。"""
+        if window < 2:
+            raise ValueError(f"CV 的 window 至少 2：{window}")
+        super().__init__(child, window, min_periods if min_periods is not None else max(2, int(window) // 2))
+
+    def evaluate(self, view: pd.DataFrame) -> pd.Series:
+        """按 code 分组求滚动 CV。"""
+        return self._apply(view, lambda s: s.rolling(self.window, min_periods=self.min_periods).apply(_cv_window, raw=True))
 
 
 class Resi(_TimeSeriesOp):
@@ -1263,6 +1307,7 @@ __all__ = [
     "Abs",
     "Cov",
     "Count",
+    "CV",
     "Delta",
     "ElemMax",
     "ElemMin",

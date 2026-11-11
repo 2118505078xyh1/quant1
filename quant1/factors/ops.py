@@ -12,7 +12,7 @@
 天然匹配这个语义。用长表表达会有大量 ``pivot``/``unpivot`` 开销。
 
 所以两套并存、各管一段：
-* 长表 Expression → 因子库（``quant1.factors.library`` 的 33 个）
+* 长表 Expression → 因子库（``quant1.factors.library`` 的 36 个）
 * 宽表算子（本模块）→ 101 个公式 alpha
 
 旧项目的 5 个关键语义（全部保留，都是实测出来的）

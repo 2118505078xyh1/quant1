@@ -10,7 +10,7 @@
 
 三个来源按固定顺序接续编号：
 
-1. ``builtin`` —— :data:`quant1.factors.library.FACTORS` 里的 33 个基础因子
+1. ``builtin`` —— :data:`quant1.factors.library.FACTORS` 里的 36 个基础因子
 2. ``formula`` —— 101 个公式 alpha（``Alpha#1``...``Alpha#101``）
 3. ``zoo`` —— 传统异象因子（:data:`ZOO_SPECS`）
 

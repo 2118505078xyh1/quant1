@@ -39,7 +39,7 @@ class TestRegistryNumbers:
 
     def test_source_counts(self):
         reg = R.registry()
-        assert sum(1 for f in reg if f.source == "builtin") == 33
+        assert sum(1 for f in reg if f.source == "builtin") == 36
         assert sum(1 for f in reg if f.source == "formula") == 101
         assert sum(1 for f in reg if f.source == "zoo") > 0
 

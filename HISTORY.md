@@ -31,7 +31,7 @@
   * [3.1 主目标与组合层](#31-主目标与组合层从-a-股选股到超越纳指)
   * [3.2 5 万本金 · 无杠杆 · ETF](#32-5-万本金--无杠杆--etf-路线)
   * [3.3 容量、价格口径与运行清单](#33-容量价格口径与运行清单)
-  * [3.4 因子层：157 个、三种表示、为什么不合并](#34-因子层157-个三种表示为什么不合并)
+  * [3.4 因子层：160 个、三种表示、为什么不合并](#34-因子层160-个三种表示为什么不合并)
   * [3.5 ETF 价格口径：修拆股、不修分红](#35-etf-价格口径修拆股不修分红)
 * [第四部分：迁移中发现并修复的 bug](#第四部分迁移中发现并修复的-bug)
 
@@ -919,37 +919,41 @@ adjusted=False  nav 末值 693,385   （除权跳空按亏损计）
 
 ---
 
-## 3.4 因子层：157 个、三种表示、为什么不合并
+## 3.4 因子层：160 个、三种表示、为什么不合并
 
 > 来源：`docs/factor_count_and_price_basis.md`（第一部分）+
 > `docs/factor_unification.md` + `docs/factor_modules_structure.md`。
 
-### 因子总数：157 个，只有一个注册表
+### 因子总数：160 个，只有一个注册表
 
-`quant1.factors.registry.registry()` 返回 **157** 个 `FactorDef`，来自三个来源：
+`quant1.factors.registry.registry()` 返回 **160** 个 `FactorDef`，来自三个来源：
 
 | 来源 | 数量 | 说明 | 编号 |
 |---|---|---|---|
-| `builtin` | **33** | 表达式化的基础因子（`library.py`） | `f1`~`f33` |
-| `formula` | **101** | 101 Formulaic Alphas（`alphas.py`） | `f34`~`f134` |
-| `zoo` | **23** | 基本面 / 量价派生因子（`calc.py`） | `f135`~`f157` |
+| `builtin` | **36** | 表达式化的基础因子（`library.py`） | `f1`~`f36` |
+| `formula` | **101** | 101 Formulaic Alphas（`alphas.py`） | `f37`~`f137` |
+| `zoo` | **23** | 基本面 / 量价派生因子（`calc.py`） | `f138`~`f160` |
 
 按类别分布：
 
 ```
-量价 54 / 形态 33 / 行业中性 18 / 通道 15 / 动量 10
+量价 57 / 形态 33 / 行业中性 18 / 通道 15 / 动量 10
 流动性 7 / 波动 7 / 估值 5 / 反转 3 / 质量 3 / 成长 2
 ```
 
+`library.CATEGORIES` 里的「极值」「趋势」「趋势质量」三组不在 `CATEGORY_ORDER`
+上，registry 按既有回退规则把它们的成员归入「量价」（2026-11-11 新增的
+`rsquare60` / `cv20` / `cv60` 也是）—— 所以上表「量价 57」含这 9 个。
+
 **「101」和「因子动物园」不是两套独立系统** —— 它们都已进同一个 `registry`，
-统一编号 `f1`~`f157`，带 `category` / `direction` / `dependencies` 元数据。
+统一编号 `f1`~`f160`，带 `category` / `direction` / `dependencies` 元数据。
 `registry.summary()` 与 `to_frame()` 是唯一的查询出口。
 
 | 你印象里的名字 | 实际是什么 | 数量 |
 |---|---|---|
 | 「101 好几组」 | `alphas.ALPHA_BODIES`，101 个公式 alpha | 101 |
 | 「因子动物园」 | `zoo.py` 的面板回测 + `ZOO_SPECS` 元数据 | 23 在册 |
-| 「因子库」 | `library.py` 的 33 个表达式因子 | 33 |
+| 「因子库」 | `library.py` 的 36 个表达式因子 | 36 |
 
 `dashboard_specs` 里另有两组**视图**（不是新因子）：
 
@@ -981,7 +985,7 @@ DROPPED_DUPLICATES = {"rev_1m": "mom20"}
 
 * **统一风格** —— 已经做到，统一在**元数据**（编号 / 类别 / 方向 / 依赖列），
   不是**表示方式**；
-* **放一个文件** —— 技术上可行，但会把 33 + 101 + 26 三种执行机制挤在一起，
+* **放一个文件** —— 技术上可行，但会把 36 + 101 + 26 三种执行机制挤在一起，
   文件约 2,200 行，且**减少不了一行逻辑**。
 
 #### 现状：三种表示，因为它们的数学形态不同
@@ -990,7 +994,7 @@ DROPPED_DUPLICATES = {"rev_1m": "mom20"}
 
 | 来源 | 数量 | 表示 | 执行入口 | 数据形态 |
 |---|---|---|---|---|
-| `builtin` | 33 | `Expression` 对象（运算符重载） | `expr.evaluate(长表)` | 长表 `(date, code)` |
+| `builtin` | 36 | `Expression` 对象（运算符重载） | `expr.evaluate(长表)` | 长表 `(date, code)` |
 | `formula` | 101 | Python 源码**字符串**（`compile`+`exec`） | `compute_alpha(no, AlphaPanel)` | **宽表** `(date × code)` |
 | `zoo` | 23 在册 / 26 可算 | Python **函数**（`@_register` 装饰器） | `zoo_factor(长表, name)` | 长表 |
 
@@ -1034,13 +1038,13 @@ FactorDef(fid="f1", legacy="mom5", category="动量", direction=1,
 
 统一的口径：
 
-* **编号** `f1`~`f157` 连续唯一；
+* **编号** `f1`~`f160` 连续唯一；
 * **字段** 每个都有 `category` / `direction` / `required` / `describe`
-  （实测 157 个全部非空，`required` 无一个为空）；
+  （实测 160 个全部非空，`required` 无一个为空）；
 * **查询出口** 只有四个：
 
 ```python
-registry()              # 157 个 FactorDef
+registry()              # 160 个 FactorDef
 by_category("量价")     # 54 个
 by_name("mom20")
 summary()               # DataFrame，可直接打印
@@ -1067,7 +1071,7 @@ summary()               # DataFrame，可直接打印
    字符串 vs 对象 vs 函数）。「放一起」只是把 3 个文件拼成 1 个，
    `def`/`class` 一个都不会少。
 
-#### 如果你的真实需求是「一眼看到全部 157 个」
+#### 如果你的真实需求是「一眼看到全部 160 个」
 
 那是查询问题，不是组织问题：
 
@@ -1095,7 +1099,7 @@ python -c "from quant1.factors import registry; print(registry.summary().to_stri
 ```
 ops（19 个宽表算子）
  └─ alphas（101 个公式 alpha）
-     └─ registry（157 因子编号表）
+     └─ registry（160 因子编号表）
          └─ store（落盘）
 
 by_code（按股票滚动内核）
@@ -1162,6 +1166,35 @@ groups（分组回测引擎）            ← 被 dashboard / composite_backtest
 
 这也说明上一轮 `cost_profile` 的教训要再进一层：**查重复不能只按名字分组**。
 现在的扫描口径是「函数体 AST 指纹」，扫出来的 0 组（修复后）才可信。
+
+### 因子库新增 3 个趋势质量因子（2026-11-11）
+
+`library.py` 追加 `rsquare60` / `cv20` / `cv60`（`f34`~`f36`），为 ETF 多因子
+择时提供「趋势质量」维度 —— R² 衡量趋势的**干净程度**（1=完美直线），
+CV 衡量价格**相对水平的离散度**；两者都无量纲，可直接进截面秩合成：
+
+| 因子 | 定义 | 备注 |
+|---|---|---|
+| `rsquare60` | `Rsquare(hfq_close, 60)` | 窗口 OLS 拟合优度；窗口内常数（`ss_tot≈0`）→ NaN |
+| `cv20` | `CV(hfq_close, 20)` | `std(ddof=1) / abs(mean)`；均值≈0 → NaN（CV 过零无界） |
+| `cv60` | `CV(hfq_close, 60)` | 同上 |
+
+三条纪律（都是既有规则的直接后果，不是新发明）：
+
+* **fid 必须追加在 builtin 末尾**（本批 f34~f36，formula 顺延为 f37~f137、
+  zoo 为 f138~f160，builtin 原 f1~f33 不动）。`FACTORS` 字典里**不能把新因子
+  插在中部**：registry 按枚举顺序编号，插在中部会把 `trend60` / `trend120` /
+  `above_ma120` 的 f31~f33 静默重排 —— 首次实现就犯了这个错，提交前自查发现。
+* **CV 慎用于收益序列**：`RET1` 长期均值≈0，CV 在均值过零时无界；
+  价格水平序列（均值恒正）不受影响。极端值已按 NaN 处理而非硬除。
+* **方向没有实测依据就先不定死**：三者未进 `DEFAULT_SIGNS`（默认 +1）。
+  R²/CV 只衡量「质量」不含方向（阴跌同样高 R²），多因子合成里的方向取舍
+  必须在样本内定死后固定，不能每期重选（未来函数）。
+
+测试：`test_factor_count_and_price_basis.py`（157→160）、
+`test_registry_performance.py`（builtin 33→36）、`test_expression.py`
+新增 4 条数值测试（R² 完美直线≈1 / 常数窗口 NaN；CV 手算逐位对拍 /
+常数=0 / 均值≈0 → NaN / window<2 报错）。
 
 ---
 

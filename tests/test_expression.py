@@ -8,6 +8,7 @@ import pytest
 
 from quant1.core.data_view import DataView
 from quant1.core.expression import (
+    CV,
     EMA,
     WMA,
     Abs,
@@ -488,6 +489,48 @@ def test_slope_rsquare_resi_match_manual_ols():
         assert slope.iloc[end - 1] == pytest.approx(coef[0])
         assert r2.iloc[end - 1] == pytest.approx(1.0 - ss_res / ss_tot)
         assert resi.iloc[end - 1] == pytest.approx(seg[-1] - pred[-1])
+
+
+def test_rsquare_perfect_line_is_one_and_constant_window_is_nan():
+    """R²：完美直线 ≈ 1（拟合优度上界）；窗口内常数（ss_tot≈0）为 NaN。"""
+    dates = pd.bdate_range("2023-01-01", periods=10)
+    line = pd.DataFrame({"date": dates, "code": "A", "close": 3.0 + np.arange(10.0)})
+    r2 = Rsquare(Field("close"), 5, min_periods=5).evaluate(line)
+    assert (r2.iloc[4:] > 0.999999).all()
+
+    const = pd.DataFrame({"date": dates, "code": "A", "close": np.full(10, 7.0)})
+    r2c = Rsquare(Field("close"), 5, min_periods=5).evaluate(const)
+    assert r2c.iloc[4:].isna().all()
+
+
+def test_cv_matches_manual_std_over_mean():
+    """CV 与手算 ``std(ddof=1) / |mean|`` 逐位一致。"""
+    dates = pd.bdate_range("2023-01-01", periods=12)
+    y = np.array([10.0, 10.5, 11.2, 10.8, 11.5, 12.3, 11.9, 12.6, 13.4, 13.0, 13.8, 14.5])
+    df = pd.DataFrame({"date": dates, "code": "A", "close": y})
+    got = CV(Field("close"), 5, min_periods=5).evaluate(df)
+    for end in range(5, len(y) + 1):
+        seg = y[end - 5 : end]
+        want = float(np.std(seg, ddof=1) / abs(np.mean(seg)))
+        assert got.iloc[end - 1] == pytest.approx(want)
+
+
+def test_cv_constant_is_zero_and_zero_mean_is_nan():
+    """常数序列 CV=0（std=0）；均值≈0 时无界 → NaN 而不是爆炸值。"""
+    dates = pd.bdate_range("2023-01-01", periods=10)
+    const = pd.DataFrame({"date": dates, "code": "A", "close": np.full(10, 5.0)})
+    assert (CV(Field("close"), 5, min_periods=5).evaluate(const).iloc[4:] == 0.0).all()
+
+    # ±1 交替：任意 2 点窗口均值恰为 0 → CV 无界，应给 NaN
+    zigzag = pd.DataFrame({"date": dates, "code": "A", "close": [1.0, -1.0] * 5})
+    got = CV(Field("close"), 2, min_periods=2).evaluate(zigzag)
+    assert got.iloc[1:].isna().all()
+
+
+def test_cv_window_must_be_at_least_two():
+    """除数是均值、std 至少要两点 —— window<2 直接报错。"""
+    with pytest.raises(ValueError):
+        CV(Field("close"), 1)
 
 
 def test_delta_is_n_period_difference():

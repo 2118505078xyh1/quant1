@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 from quant1.core.expression import (
+    CV,
     Abs,
     Corr,
     Delay,
@@ -34,6 +35,7 @@ from quant1.core.expression import (
     Mean,
     Min,
     Rank,
+    Rsquare,
     Sign,
     Std,
     ZScore,
@@ -101,6 +103,18 @@ FACTORS: dict[str, Expression] = {
     "trend60": Sign(CLOSE - Mean(CLOSE, 60)),
     "trend120": Sign(CLOSE - Mean(CLOSE, 120)),
     "above_ma120": CLOSE / (Mean(CLOSE, 120) + 1e-12) - 1.0,
+    # ---- 趋势质量（R² + CV，无量纲）----
+    # R²：价格对线性趋势的拟合优度（1=完美直线，0=无趋势）。高 R² + 正
+    # 斜率 = 干净的上涨趋势；与 ``trend60``（只有符号）互补。
+    # CV：价格相对水平的离散度（无量纲波动）。CV 低 = 走势平稳。
+    # 注意 CV 用于**价格水平**序列（均值恒正）；收益序列均值≈0，不适用。
+    #
+    # **必须追加在字典末尾**：registry 的 fid 按 ``FACTORS`` 的枚举顺序分配
+    # （「编号只追加不重排」，见 ``factors/registry.py``）。插在中部会把
+    # ``trend60``/``trend120``/``above_ma120`` 的 f31~f33 静默重排成别的编号。
+    "rsquare60": Rsquare(CLOSE, 60),
+    "cv20": CV(CLOSE, 20),
+    "cv60": CV(CLOSE, 60),
 }
 
 #: 因子类别映射（供分组报告用）。
@@ -113,6 +127,7 @@ CATEGORIES: dict[str, list[str]] = {
     "流动性": ["amihud20", "amount_ma20"],
     "波动": ["vol20", "vol60", "vol_ratio", "mae20"],
     "极值": ["max_ret20", "min_ret20", "skew_proxy20"],
+    "趋势质量": ["rsquare60", "cv20", "cv60"],
     "趋势": ["trend60", "trend120", "above_ma120"],
 }
 

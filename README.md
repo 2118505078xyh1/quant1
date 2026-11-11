@@ -68,7 +68,7 @@ quant1/
 │   ├── ops.py            19 个算子（逐位一致，无 numba）
 │   ├── alphas.py         101 个公式 alpha（公式体数据表）
 │   ├── registry.py       159 因子注册表（f1~f159）
-│   ├── library.py        33 个基础因子（表达式化）
+│   ├── library.py        36 个基础因子（表达式化）
 │   ├── indicators.py     31 列技术指标
 │   ├── ic.py             IC/IR（全市场逐位一致，比旧快 32%）
 │   ├── multiple_testing.py  Bonferroni / Holm / BHY

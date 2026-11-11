@@ -373,7 +373,7 @@ def calculate_metrics(
 
     Args:
         dates: 交易日序列。
-        hold_values: 每日持仓市值（归一化）。
+        hold_values: 每日持仓市值（归一化）。用于仓位暴露。
         strategy_values: 策略总净值（归一化，起点 1.0）。
         bench_values: 基准净值（归一化，起点 1.0）。
         pnls: 已平仓交易净盈亏（**不含 NaN**，有 NaN 会被剔除）。
@@ -418,7 +418,9 @@ def calculate_metrics(
         risk_free_rate_annual,
         target_returns_annual,
     )
-    # 仓位比例 = 持仓市值 / 总净值；除零已由净值不为 0 保证
+    # 仓位比例 = 持仓市值 / 总净值；除零已由净值不为 0 保证。
+    # hold_values 必须是「持仓市值」（position_value），不是买入持有基准
+    # 净值 —— 见 assemble_metrics 的 Note（243.84% 教训）。
     with np.errstate(divide="ignore", invalid="ignore"):
         weights = hold_values / strategy_values
     trades = calc_trade_stats(weights, pnls, strategy_daily, basic["num_years"])
@@ -495,6 +497,12 @@ def assemble_metrics(
         由调用方用 :func:`quant1.backtest.price_basis.select_price_columns`
         构造后传入。旧项目有四处分写这段流程，其中两处写死 ``hfq_*`` 而引擎
         走 ``open``/``close``，超额收益跨价格体系相减（实测差 60+ 个百分点）。
+
+        **仓位暴露用 ``position_value``（真实持仓市值）**；列不存在时
+        回退 ``hold_value``。``hold_value`` 是买入持有**基准**净值 ——
+        ``hold_value / strategy_value`` 对跑输基准的策略会远大于 1，
+        不是仓位暴露（实测 159943 / MA44 / 2016+ 曾因此报出 **243.84%**
+        的满仓/空仓二态策略）。
     """
     missing = [c for c in ("strategy_value", "hold_value") if c not in value_df.columns]
     if missing:
@@ -502,7 +510,10 @@ def assemble_metrics(
 
     dates = value_df.index.to_numpy()
     strategy_values = value_df["strategy_value"].to_numpy(dtype=float)
-    hold_values = value_df["hold_value"].to_numpy(dtype=float)
+    if "position_value" in value_df.columns:
+        hold_values = value_df["position_value"].to_numpy(dtype=float)
+    else:
+        hold_values = value_df["hold_value"].to_numpy(dtype=float)
 
     if bench_values is None:
         bench_arr = np.ones(len(dates))

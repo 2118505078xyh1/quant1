@@ -106,10 +106,17 @@ class Exchange:
         # 冲击按「本次卖出的金额 / 当日成交额」施加。amount 由调用方传
         # （卖出时是持仓市值），未传则不建模冲击。
         day_turnover = float(volume) * price if price == price else 0.0
-        slipped = self.apply_slippage(price, side, amount=impact_amount, day_turnover=day_turnover)
+        slipped = self.apply_slippage(price, side, amount=impact_amount, day_turnover=day_turnover, prev_close=prev_close)
         return True, RejectReason.OK, slipped
 
-    def apply_slippage(self, price: float, side: OrderSide, amount: float = 0.0, day_turnover: float = 0.0) -> float:
+    def apply_slippage(
+        self,
+        price: float,
+        side: OrderSide,
+        amount: float = 0.0,
+        day_turnover: float = 0.0,
+        prev_close: float = float("nan"),
+    ) -> float:
         """施加滑点 + 市场冲击（学 rqalpha 的 ``PriceRatioSlippage`` + qlib 的 ``impact_cost``）。
 
         Args:
@@ -117,6 +124,8 @@ class Exchange:
             side: 买加价、卖减价。
             amount: 本笔成交金额（元）。``0`` 表示不计算冲击。
             day_turnover: 标的当日总成交额（元）。
+            prev_close: 前收盘价。有效时把滑点后价格**夹回涨跌停板内**；
+                无效（NaN/非正）或 ``limit_pct=None`` 时不夹。
 
         Returns:
             float: 调整后价格，且被涨跌停夹住。
@@ -129,12 +138,25 @@ class Exchange:
 
             默认 ``impact_coeff=0``，此时行为与只有滑点**完全一致** ——
             不改变任何历史回测结果。
+
+            **必须夹回涨跌停板内。** 二次冲击是外推模型：低量日
+            ``amount/day_turnover`` 可以远大于 1（想买的比全日成交量还多），
+            不夹会成交出荒谬价格 —— 实测 159943 深证成指 ETF 2016-09-30
+            （当日仅 2178 股成交）按预算外推出的买价是市价的 **70 倍**
+            （~21 元的 bar 成交在 1519 元），单日把净值打穿。夹到涨停价
+            意味着「这笔单把价格推到板上了」—— 真实市场里这正是极限。
         """
+        import math
+
         rate = self.cost.slippage + self.cost.impact(amount, day_turnover)
         if rate <= 0:
             return price
         adj = price * (1.0 + rate) if side is OrderSide.BUY else price * (1.0 - rate)
-        return max(adj, 1e-6)
+        adj = max(adj, 1e-6)
+        if self.rule.limit_pct is not None and math.isfinite(prev_close) and prev_close > 0:
+            limit = self.rule.price_limit(prev_close, side)
+            adj = min(adj, limit) if side is OrderSide.BUY else max(adj, limit)
+        return adj
 
     def trade_impact(self, shares: int, price: float, volume: float) -> float:
         """算一笔成交的冲击成本金额（元）。
@@ -306,11 +328,22 @@ class Exchange:
         for code in list(budgets):
             share = budgets[code] if absolute_budget else cash * (budgets[code] / total_budget)
             # 冲击需要「本笔金额 / 当日成交额」，但金额要等定了股数才知道。
-            # 用「计划的 share」近似 —— 与最终成交额的偏离在一手之内，对
-            # 二次型冲击的影响可忽略（且方向偏保守：计划额 ≥ 实际额）。
+            # 先按「计划的 share」定一个初价 —— 用来算股数与封顶；
+            # 若发生任何约束（成交量上限/资金），再用**封顶后的真实
+            # 成交额**重定价一次。二次冲击对 participation 敏感：
+            # 低量日「计划预算」与「封顶后股数」的金额可以差 100 倍
+            # （159943 深证成指 ETF 2016-09-30 实测），先按预算定价会把
+            # 价格推到板外再夹回，等于多付一次极限冲击。
             raw_px = prices[code]
+            prev_close = prev_closes.get(code, float("nan"))
             day_turnover = float(volumes.get(code, 0.0)) * raw_px if raw_px == raw_px else 0.0
-            px = self.apply_slippage(raw_px, OrderSide.BUY, amount=share, day_turnover=day_turnover)
+            px = self.apply_slippage(
+                raw_px,
+                OrderSide.BUY,
+                amount=share,
+                day_turnover=day_turnover,
+                prev_close=prev_close,
+            )
             cap = self.volume_cap(volumes.get(code, 0.0), filled.get(code, 0.0))
             shares = self.size_order(min(share, cash - spent), px, reserve_ratio=reserve_ratio)
             if shares <= 0:
@@ -325,6 +358,14 @@ class Exchange:
                     continue
                 shares = capped
                 rejected.setdefault(code, RejectReason.VOLUME_LIMIT)
+                # 股数被成交量上限压小 → 用真实成交额重定价（见上方注释）
+                px = self.apply_slippage(
+                    raw_px,
+                    OrderSide.BUY,
+                    amount=float(shares) * raw_px,
+                    day_turnover=day_turnover,
+                    prev_close=prev_close,
+                )
             amount = shares * px
             comm = self.cost.commission(amount, OrderSide.BUY)
             if amount + comm > cash - spent:
@@ -364,7 +405,13 @@ class Exchange:
                 break
             raw_px = prices[code]
             day_turnover = float(volumes.get(code, 0.0)) * raw_px if raw_px == raw_px else 0.0
-            px = self.apply_slippage(raw_px, OrderSide.BUY, amount=raw_px * lot, day_turnover=day_turnover)
+            px = self.apply_slippage(
+                raw_px,
+                OrderSide.BUY,
+                amount=raw_px * lot,
+                day_turnover=day_turnover,
+                prev_close=prev_closes.get(code, float("nan")),
+            )
             lot_cost = px * lot + self.cost.commission(px * lot, OrderSide.BUY)
             if lot_cost <= 0 or lot_cost > left + 1e-9:
                 continue

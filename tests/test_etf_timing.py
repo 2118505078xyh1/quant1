@@ -439,3 +439,48 @@ def test_backtest_equity_exposure_matches_signal():
     res = run_etf_timing(quotes, period=20, code="159901", cash=1_000_000.0, quality=_quality())
     exposure = res.metrics["equity_exposure"]
     assert 0.05 < exposure < 0.98
+
+
+def test_backtest_equity_exposure_never_exceeds_one():
+    """**回归（243.84% 教训）**：满仓/空仓二态策略的仓位暴露必须 ≤ 100%。
+
+    旧实现把买入持有**基准**净值当持仓市值算 ``hold_value/strategy_value``：
+    策略跑输基准越狠、分母越小，比值越虚高 —— 实测 159943 深证成指 ETF
+    （MA44/2016+，含 11.82 倍份额折算、策略净值 0.53 vs 基准 1.22）
+    报出 243.84%。用「低量日 + 大折算 + 亏损策略」三要素的合成数据
+    复现同一形态：暴露的逐日上限必须 ≤ 1，均值也必须 ≤ 1。
+    """
+    quotes = _uptrend_quotes()
+    res = run_etf_timing(quotes, period=20, code="159901", cash=1_000_000.0, quality=_quality())
+    v = res.value_df
+    assert "position_value" in v.columns
+    w = v["position_value"].to_numpy(float) / v["strategy_value"].to_numpy(float)
+    assert np.nanmax(w) <= 1.0 + 1e-9
+    assert res.metrics["equity_exposure"] <= 1.0 + 1e-9
+
+
+def test_timing_to_frames_position_value_is_holdings_market_value():
+    """``position_value`` 必须是真实持仓市值（股数 × 收盘价 / 初始资金）。
+
+    这是仓位暴露的唯一合法数据源 —— ``hold_value`` 是买入持有基准净值，
+    两者语义不同（见 ``timing_to_frames`` docstring 的 243.84% 教训）。
+    """
+    from quant1.backtest.timing import TimingResult
+    from quant1.strategy.runner import timing_to_frames
+
+    daily = pd.DataFrame(
+        {
+            "date": pd.date_range("2020-01-01", periods=3),
+            "nav": [100_000.0, 110_000.0, 90_000.0],
+            "position": [1000, 1000, 0],
+            "close": [10.0, 11.0, 11.0],
+        }
+    )
+    result = TimingResult(daily=daily, trades=[], initial_cash=100_000.0, n_bars=3)
+    value_df, _ = timing_to_frames(result)
+    # 持仓市值：1000×10/100000=0.1、1000×11/100000=0.11、0×11/100000=0
+    assert value_df["position_value"].iloc[0] == pytest.approx(0.10)
+    assert value_df["position_value"].iloc[1] == pytest.approx(0.11)
+    assert value_df["position_value"].iloc[2] == pytest.approx(0.0)
+    # hold_value 语义不同：是买入持有基准（close/close0）
+    assert value_df["hold_value"].iloc[1] == pytest.approx(1.1)

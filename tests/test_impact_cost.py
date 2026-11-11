@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import pytest
 
-from quant1.core.types import CostProfile, ExchangeRule, OrderSide
+from quant1.core.types import CostProfile, ExchangeRule, OrderSide, RejectReason
 from quant1.engine.exchange import Exchange
 
 
@@ -180,3 +180,64 @@ def test_trade_records_impact_and_cash_is_not_double_charged() -> None:
     assert not failed
     assert sells[0].price < 10.0, "卖出冲击必须压低成交价"
     assert sells[0].impact > 0.0
+
+
+def test_slipped_price_clamped_to_limit_board() -> None:
+    """**回归（1519 元教训）**：滑点+冲击后的价格必须夹回涨跌停板内。
+
+    二次冲击是外推模型：低量日 ``amount/day_turnover`` 可以远大于 1
+    （想买的比全日成交量还多），不夹会成交出荒谬价格 —— 实测
+    159943 深证成指 ETF 2016-09-30（当日仅 2178 股成交）外推出的买价是
+    市价的 **70 倍**（~21 元的 bar 成交在 1519 元），单日把净值打穿。
+    """
+    from quant1.core.types import CostProfile
+
+    cost = CostProfile(name="si", buy=0.0, sell=0.0, slippage=0.001, impact_coeff=0.1)
+    rule = ExchangeRule(limit_pct=0.10, volume_limit_pct=None)
+    ex = Exchange(rule, cost)
+
+    # 100 万预算买「当日成交额只有 2 万元」的标的：participation=50，
+    # 冲击率 = 0.1*50² = 25 → 名义价格 10×26 = 260 元 —— 必须被夹到
+    # 涨停 11 元。
+    px = ex.apply_slippage(10.0, OrderSide.BUY, amount=1_000_000.0, day_turnover=20_000.0, prev_close=10.0)
+    assert px == pytest.approx(11.0), f"买价必须夹在涨停板内，实际 {px}"
+
+    # 卖出方向同理：夹到跌停 9 元
+    px_sell = ex.apply_slippage(10.0, OrderSide.SELL, amount=1_000_000.0, day_turnover=20_000.0, prev_close=10.0)
+    assert px_sell == pytest.approx(9.0), f"卖价必须夹在跌停板内，实际 {px_sell}"
+
+    # 无前收（NaN）或 limit_pct=None 时不夹 —— 与旧行为一致
+    assert ex.apply_slippage(10.0, OrderSide.BUY, amount=1_000_000.0, day_turnover=20_000.0) > 11.0
+    ex_nolimit = Exchange(ExchangeRule(limit_pct=None, volume_limit_pct=None), cost)
+    assert ex_nolimit.apply_slippage(10.0, OrderSide.BUY, amount=1_000_000.0, day_turnover=20_000.0, prev_close=10.0) > 11.0
+
+
+def test_buy_price_repriced_after_volume_cap() -> None:
+    """**回归（1519 元教训）**：股数被成交量上限压小后，价格按真实成交额重定。
+
+    买价先按「计划预算」试算，被 ``volume_cap`` 压到只买 1 手后，冲击必须
+    按**封顶后的真实金额**重算 —— 否则等于为没买到的份额也付了极限冲击。
+    """
+    from quant1.core.types import CostProfile
+
+    cost = CostProfile(name="si", buy=0.0, sell=0.0, slippage=0.0, impact_coeff=0.1)
+    # 成交量上限 10%：当日 1 万股 → 只能买 1000 股 = 10 手，封顶生效
+    rule = ExchangeRule(limit_pct=0.10, volume_limit_pct=0.10)
+    buys, result = Exchange(rule, cost).buy(
+        {"A": 1_000_000.0},
+        {"A": 10.0},
+        {"A": 10.0},
+        {"A": 10_000.0},
+        cash=1_000_000.0,
+        absolute_budget=True,
+        reserve_ratio=0.0,
+    )
+    t = buys[0]
+    assert t.shares == 1000
+    # 重定价的对照：旧实现按「计划预算 100 万」定价 → participation=10
+    # → 价格 10×(1+0.1×10²)=110 元（为没买到的 99 万也付了极限冲击）。
+    # 修复后按「封顶后真实成交额 1 万」重定价：day_turnover=10万(股)×10(元)
+    # =100 万... 注意 volume 10_000 股 → day_turnover 100_000 元，
+    # participation = 10_000/100_000 = 0.1 → 冲击 0.001 → 价格 10.01。
+    assert t.price == pytest.approx(10.01)
+    assert result.rejected.get("A") is RejectReason.VOLUME_LIMIT

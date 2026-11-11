@@ -380,7 +380,9 @@ def timing_to_frames(result: TimingResult) -> tuple[pd.DataFrame, pd.DataFrame]:
         tuple: ``(value_df, trade_df)``。
 
         * ``value_df``: index 为 ``date``，含 ``strategy_value``（净值 / 初始
-          资金，**基准点 1.0**）与 ``hold_value``（同期买入持有 / 初始资金）。
+          资金，**基准点 1.0**）、``hold_value``（同期买入持有 / 初始资金，
+          **仅展示**）与 ``position_value``（**真实持仓市值 / 初始资金**，
+          供仓位暴露计算）。
         * ``trade_df``: 列 ``date``/``action``/``size``/``price``/``commission``/
           ``impact``/``pnl``/``day_turnover``。``impact`` 是冲击成本归因
           （已含在成交价里）；``day_turnover`` 是标的当日成交额，**仅供
@@ -398,17 +400,25 @@ def timing_to_frames(result: TimingResult) -> tuple[pd.DataFrame, pd.DataFrame]:
         ``hold_value`` 用复权收盘价 / 首日收盘价 —— **仅用于展示**。
         它按收盘价对齐，与策略的开盘成交口径差一个日内涨幅，
         因此不参与任何超额收益计算。
+
+        **``position_value`` 是仓位暴露的唯一合法数据源。**
+        ``hold_value`` 是「买入持有基准净值」：对跑输基准的策略，
+        ``hold_value / strategy_value`` 可以远大于 1（实测 159943 深证成指
+        ETF / MA44 / 2016+ 按旧口径算出 **243.84% 仓位暴露**，而该策略
+        是满仓/空仓二态）。仓位暴露必须用真实持仓市值算。
     """
     if result.daily.empty:
-        return pd.DataFrame(columns=["strategy_value", "hold_value"]), pd.DataFrame(columns=TRADE_COLUMNS)
+        return pd.DataFrame(columns=["strategy_value", "hold_value", "position_value"]), pd.DataFrame(columns=TRADE_COLUMNS)
 
     daily = result.daily.copy()
     daily["date"] = pd.to_datetime(daily["date"])
     cash = float(result.initial_cash)
+    position_mv = daily["position"].to_numpy(dtype=float) * daily["close"].to_numpy(dtype=float)
     value_df = pd.DataFrame(
         {
             "strategy_value": daily["nav"].to_numpy(dtype=float) / cash,
             "hold_value": daily["close"].to_numpy(dtype=float) / float(daily["close"].iloc[0]),
+            "position_value": position_mv / cash,
         },
         index=pd.DatetimeIndex(daily["date"]),
     )

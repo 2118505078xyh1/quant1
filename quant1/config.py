@@ -28,7 +28,7 @@
 
 from __future__ import annotations
 
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 __all__ = [
     "COMM_PROFILES",
@@ -38,12 +38,22 @@ __all__ = [
     "DEFAULT_INITIAL_CASH",
     "DEFAULT_SELL_COMM",
     "DEFAULT_STAMP_TAX_RATE",
+    "ETF_COMMISSION",
+    "ETF_IMPACT_COEFF",
+    "ETF_LIMIT_PCT",
+    "ETF_MIN_COMMISSION",
+    "ETF_SELL_COMMISSION",
+    "ETF_SLIPPAGE",
+    "ETF_SPREAD",
+    "ETF_VOLUME_LIMIT_PCT",
     "MAIN_INDICATOR_NAMES",
     "MIN_COMMISSION",
     "SUB_INDICATOR_NAMES",
     "TRADING_DAYS_PER_YEAR",
     "commission",
     "default_cost_profile",
+    "etf_cost_profile",
+    "etf_exchange_rule",
     "get_comm_profile",
     "list_comm_profiles",
 ]
@@ -105,6 +115,33 @@ DEFAULT_SELL_COMM = round(DEFAULT_BUY_COMM + DEFAULT_STAMP_TAX_RATE, 6)
 #: 而「低换手」策略单笔金额更小、交易次数更少，恰好是最容易被这个偏差
 #: 扭曲结论的一类。设成 0 可关闭。
 MIN_COMMISSION = 5.0
+
+#: 场内 ETF 的交易规则与成本假设。
+#:
+#: **为什么单独一档**：ETF 与股票有三处实质差异，用股票的档位算 ETF 会
+#: 高估成本 **一个数量级**：
+#:
+#: 1. **免印花税** —— 股票卖出要收 0.05%，ETF 不收。股票的 ``sell=0.0008``
+#:    对 ETF 是错的。
+#: 2. **佣金费率更低** —— ETF 万 0.5~2.5 是常态，股票常在万 2~3。
+#: 3. **滑点更小但冲击更真实** —— 宽基 ETF 盘口厚，但单笔金额占比可能
+#:    很大（1000 万买 1.5 亿日成交额的 ETF = 6.5% 参与率），冲击成本
+#:    是二次的，必须建模。
+#:
+#: 默认值（每边 5bp = 佣金 2.5 + 滑点 2 + 价差半边 0.5）来自对
+#: 159901 / 510500 的实测：0bp → 20bp 的夏普敏感性见
+#: ``outputs/ma_compare_20261110/report.md`` 第 9.4 节。
+ETF_COMMISSION = 0.00025
+ETF_SLIPPAGE = 0.0002
+ETF_SPREAD = 0.00005
+ETF_IMPACT_COEFF = 0.1
+ETF_MIN_COMMISSION = 5.0
+#: 场内 ETF 涨跌停幅度（主板 ETF ±10%）。
+ETF_LIMIT_PCT = 0.10
+#: 单日可成交占当日成交量的上限（撮合硬约束）。
+ETF_VOLUME_LIMIT_PCT = 0.10
+#: ETF 免印花税，所以买卖同价。
+ETF_SELL_COMMISSION = ETF_COMMISSION
 
 
 class CostProfileTuple(NamedTuple):
@@ -201,6 +238,85 @@ def default_cost_profile(name: str, buy_comm: float | None = None, sell_comm: fl
         buy=DEFAULT_BUY_COMM if buy_comm is None else float(buy_comm),
         sell=DEFAULT_SELL_COMM if sell_comm is None else float(sell_comm),
         min_commission=MIN_COMMISSION,
+    )
+
+
+def etf_cost_profile(
+    name: str = "etf",
+    commission_rate: float | None = None,
+    slippage: float | None = None,
+    impact_coeff: float | None = None,
+    min_commission: float | None = None,
+) -> Any:
+    """构造**场内 ETF** 的成本档（含滑点与市场冲击）。
+
+    Args:
+        name: 档位名（写进报告）。
+        commission_rate: 单边佣金率；``None`` 用 :data:`ETF_COMMISSION`。
+        slippage: 单边滑点率；``None`` 用 :data:`ETF_SLIPPAGE`。
+        impact_coeff: 市场冲击系数；``None`` 用 :data:`ETF_IMPACT_COEFF`。
+        min_commission: 单笔最低佣金；``None`` 用 :data:`ETF_MIN_COMMISSION`。
+
+    Returns:
+        CostProfile: 用于 :func:`quant1.backtest.timing.run_timing`。
+
+    Note:
+        **ETF 免印花税，所以买卖同价。** 用股票的档位（``sell`` 含 0.05%
+        印花税）算 ETF 会把卖出成本高估 **一个数量级**。
+
+        **滑点与价差已经合成进 ``slippage``。** 宽基 ETF 的买卖价差通常
+        1bp 以内，半边 0.5bp，加上 2bp 的冲击滑点 = 每边 4.5bp。
+        默认每边合计 5bp（佣金 2.5 + 滑点 2 + 价差半边 0.5）。
+
+        **``impact_coeff=0.1`` 是 qlib 的默认值。** 它在这里不是「精确
+        成本」，而是「按容量给出成本梯度」：参与率 6.5% 时冲击约 4.2bp，
+        参与率 20% 时约 40bp。用它回答「这个策略能做多大」。
+    """
+    from quant1.core.types import CostProfile
+
+    return CostProfile(
+        name=str(name),
+        buy=ETF_COMMISSION if commission_rate is None else float(commission_rate),
+        sell=ETF_SELL_COMMISSION if commission_rate is None else float(commission_rate),
+        min_commission=ETF_MIN_COMMISSION if min_commission is None else float(min_commission),
+        slippage=(ETF_SLIPPAGE + ETF_SPREAD) if slippage is None else float(slippage),
+        impact_coeff=ETF_IMPACT_COEFF if impact_coeff is None else float(impact_coeff),
+    )
+
+
+def etf_exchange_rule(
+    limit_pct: float | None = ETF_LIMIT_PCT,
+    volume_limit_pct: float | None = ETF_VOLUME_LIMIT_PCT,
+    t_plus_one: bool = False,
+) -> Any:
+    """构造**场内 ETF** 的交易规则。
+
+    Args:
+        limit_pct: 涨跌停幅度；``None`` 不检查。
+        volume_limit_pct: 单日可成交占当日成交量的比例；``None`` 不限。
+        t_plus_one: ETF 当日买入次日可卖（股票是 T+1，ETF 多数是 T+0）。
+
+    Returns:
+        ExchangeRule: 用于 :func:`quant1.backtest.timing.run_timing`。
+
+    Note:
+        **``volume_limit_pct=0.10`` 是撮合层的硬约束**，不是事后过滤。
+        实测 1000 万本金买 159901（日成交额 1.54 亿）= 6.5% 参与率，
+        3000 万就是 19.5% —— 后者按 qlib 的二次冲击模型，冲击成本 38bp，
+        策略夏普从 0.67 掉到 0.39。**容量问题必须在撮合时自然显现**，
+        事后加成交额过滤是旧项目最大的结构缺失。
+
+        ETF 的交易 T+0（当日买当日可卖），与股票不同 —— 单标的择时满仓
+        进出的场景下这个差异不影响结果，但留着更贴近实盘。
+    """
+    from quant1.core.types import ExchangeRule
+
+    return ExchangeRule(
+        lot_size=100,
+        limit_pct=limit_pct,
+        volume_limit_pct=volume_limit_pct,
+        min_listed_days=0,
+        t_plus_one=t_plus_one,
     )
 
 

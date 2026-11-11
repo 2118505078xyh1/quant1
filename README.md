@@ -53,6 +53,7 @@ quant1/
 │   ├── finance.py        财务三表 + 关键指标 + 同花顺
 │   ├── sectors.py        20 类行业规则 / industry.py 行业抓取
 │   ├── etf.py            ETF 抓取 + 覆盖率
+│   ├── etf_quote.py      ETF 实时行情 + 折算/分红校正 + 质量闸门
 │   ├── big_table.py      宽表 + TTM + PIT 对齐
 │   ├── integrity.py      7 项完整性守卫
 │   ├── freshness.py      新鲜度快照（用 latest_complete_date）
@@ -91,6 +92,8 @@ quant1/
 │   └── price_basis.py    价格口径（唯一入口，缺列直接抛错）
 ├── strategy/
 │   ├── classic.py        SMA/DMA/BOLL/DONCHIAN/MACD（事件语义）
+│   ├── etf_timing.py     ETF 择时信号（状态语义，MA44）
+│   ├── etf_backtest.py   ETF 择时回测（接入 TimingEngine，lag=1）
 │   ├── runner.py         注册表 + 回测流水线 + 参数网格
 │   ├── manifest.py       运行清单（git / 参数 / 数据区间 / 指标 / 产物 / 容量 / 成本假设）
 │   ├── multi.py          批量扫描（横向/纵向，按需并行）
@@ -99,6 +102,7 @@ quant1/
 │   ├── screen.py         粗筛 IC / 补缺 / 清理 / 导出（4 脚本合并）
 │   ├── value_filter.py   价值过滤 + 多因子对比实验
 │   ├── etf.py            ETF 六类组合（回测/风险平价/仓位/聚类）
+│   ├── etf_timing.py     ETF 择时 CLI（信号/回测/扫描/对比/容量）
 │   ├── sweep.py          参数扫描（含公平对照，揭示短样本假象）
 │   └── weekly.py         周线四方案对照（共用同一撮合内核）
 ├── web/                  HTTP 接口（可选依赖，计算层不依赖 web 框架）
@@ -341,6 +345,16 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 # 也支持 "equal" / "inv_vol" / "min_var"
 ```
 
+### ETF 单标的择时（实盘级口径）
+
+指数夏普是纸面数字：真金白银还要算份额折算、现金分红、跟踪误差与成本；`data.etf_quote.load_etf_quote`
+用新浪权威 `s`/`u` 字段一次校正折算/分红，不匹配跟踪指数即抛异常；
+`strategy.etf_backtest.run_etf_timing` 接 `TimingEngine` 真实撮合，`etf_timing.current_signal` 回答「现在该不该买」。
+用法：`load_etf_quote("159901")` → `run_etf_timing(quotes, period=44, code="159901")` → `current_signal`；
+CLI `python -m quant1.scripts.etf_timing signal|backtest|scan|compare|capacity`。
+口径：`total_close > MA(44)` → 仓位 1/0，T 收盘定信号、**T+1 开盘**成交（lag=1），开→开复利；
+**5bp/边**（ETF 免印花税，独立费率档）、qlib 二次冲击 + 单日成交量上限 10%；闸门 `corr ≥ 0.90` / 单日偏离 ≤ 10.5% / 跟踪误差 ≤ ±3%。买入信号判定与 159901 MA44 对账见 `HISTORY.md` 3.6。
+
 ## 验证：数字一致性
 
 **计算模块的验收标准是「与旧项目逐位一致」**，而不仅仅是通过测试。
@@ -381,6 +395,7 @@ w = compute_weights("risk_parity", ret_hist=returns, max_weight=0.10)
 | Web 序列化 | `jsonable` 19 类 / `frame_payload` / `series_payload`（含抽稀）44 项一致 |
 | 容量外推 | 同源时上限 576 万；混用（100 万成交 + 5 万 base）退化为 6.4 万，差 **90 倍** |
 | 价格口径 / 部分成交 | 恒因子 20 倍下 `adjusted` 两口径 nav **逐值相等**；真库 8 只蓝筹 5 年差 **15.8%**；`nav`/`daily_nav` 调仓日 max diff `0.000000`；限流下 FIFO 重放持仓与 `equity` 逐日一致（旧实现丢股使净值低 **25%**） |
+| **ETF 择时层** | 159901 MA44 2016+：引擎夏普 0.370（rf=3%/244d）/ 0.441（rf=2%/252d），与研究阶段 vectorized 实现 0.424 **同口径一致**；7 只标的 corr 与跟踪误差见 HISTORY.md 3.6 |
 
 ## 迁移中发现并修复的 bug
 
@@ -431,8 +446,10 @@ HISTORY.md 第二部分里标 `[-]`：
 ## 已知局限
 
 * **`etf_data.hfq_close` 全空**（1691 只，覆盖率 0.0000）。`corr_matrix`
-  已加回退 + 告警，但**根因未修**——需要接 `fund_etf_fund_info_em` 拉全量
-  复权价（1691 只 × 100s 太慢，待做）。
+  已加回退 + 告警。**库里的根因仍未修**（需要接 `fund_etf_fund_info_em` 拉全量
+  复权价，1691 只 × 100s 太慢）—— 但单标的择时不再依赖它：走
+  `data.etf_quote.load_etf_quote` 实时抓取并用新浪权威的 `s`/`u` 字段校正
+  折算与分红（见 HISTORY.md 3.6）。
 * **ETF 真实市值无数据源**（`outstanding_market` 覆盖率 0）。规模门槛用
   60 日成交额中位数作代理。
 * **`min_var` 的 `max_weight` 不是硬约束**：`n·cap < 1` 时上限与「和=1」
@@ -464,32 +481,20 @@ python -m ruff check . && python -m black --check .
 ## 旧项目已删除
 
 `<code_root>/quant/quant_code` 于 2026-11-09 删除（186 个 .py / 61,260 行 / 242 commits）。
-
-**删除前做的四件事**：
-
-| 事项 | 结果 |
-|---|---|
-| 搬迁数据资产 | `bench/`（8 个基准）→ 本项目 `bench/`；股票池 parquet → `pools/` |
-| **冻结基线** | 旧实现在确定性数据上的真实输出 → `tests/baseline/`（1.4 MB），新测试靠它证明「逐位一致」 |
-| 归档历史 | 完整 git bundle（242 commits / 11 MB）→ `archives/legacy_quant_code.bundle`，已验证可恢复 |
-| 归档测试 | 75 个测试文件 / 1,272 个测试 → `docs/legacy_tests.tar.gz`（351 KB） + 基线生成器 `tests/baseline/_generate.py` |
+删前四件事：**搬数据**（`bench/` 8 基准 + 股票池 parquet）、**冻基线**（旧实现确定性输出
+→ `tests/baseline/` 1.4 MB，新测试靠它证明逐位一致）、**归档历史**（git bundle 242 commits
+/ 11 MB → `archives/legacy_quant_code.bundle`，已验证可恢复）、**归档测试**（75 文件 /
+1,272 测试 → `docs/legacy_tests.tar.gz`）。
 
 **决定性验证**：`PYTHONPATH` 只含本项目时（旧项目不可导入），**1,760 passed**。
 
-### 为什么「冻结基线」这一步不能省
+### 为什么删除旧项目这一套更省 · 还留了什么
 
-原来有 6 处测试用 `importorskip("quant_code.*")` 调旧实现做逐位比对。删掉旧项目
-后它们会**自动 skip** —— 不失败，但「与旧项目逐位一致」这个证明链就永久断了。
-改成读 `tests/baseline/*.npz`（旧项目的实际输出）后：测试仍然**真跑**，任何人
-checkout 都能复现。覆盖：101 alpha × 2 seed / IC 序列 × 3 / 31 列技术指标 × 3 /
-Bonferroni+Holm+BHY / 40 个绩效指标 × 3 / hs300 趋势退出锚点。
+原 6 个测试用 `importorskip("quant_code.*")` 做真实逐位对比；删旧项目后会自动 skip
+而非失败，等于悄悄丢掉「新项目逐位一致」的验证。基线改放 `tests/baseline/*.npz`，
+旧项目真实输出被冻结，不依赖任何 checkout 即可复现（101 alpha × 2 seed / IC × 3 /
+31 中间指标 × 3 / Bonferroni+Holm+BHY / 40 绩效指标 × 3 / hs300 趋势退出锚点）。
+`HISTORY.md` 第一部分保留旧项目 360 行压缩出的硬规则（价格精度、未来函数、
+涨跌停量纲、分组选择偏差、JSON NaN 等，仍生效）；规则原文与逐轮历史已删，
+但可由 `git clone ../archives/legacy_quant_code.bundle` 完整恢复。
 
-### 还留了什么
-
-* **`HISTORY.md` 第一部分** —— 从旧项目 360 行规则里提炼的**硬规则与领域陷阱**
-  （价格精度、未来函数、涨跌停量纲、分组选择偏差、JSON NaN……），仍然生效。
-* 旧项目的规则原文与逐轮历史已从工作区删除（全项目只留两个 `.md`），
-  但**可完整恢复**：`git clone ../archives/legacy_quant_code.bundle`。
-  已实测该 bundle（242 commits / 11 MB）内含 `AGENT.md` / `README.md` /
-  `docs/history.md` / `docs/history-2.md` / `docs/history-3.md` /
-  `docs/strategy-library.md`。

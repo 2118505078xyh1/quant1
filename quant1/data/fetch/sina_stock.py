@@ -277,6 +277,87 @@ def fetch_factor(symbol: str, method: str = "hfq") -> pd.DataFrame:
     return frame.set_index("date").sort_index()
 
 
+def fetch_actions(symbol: str) -> pd.DataFrame:
+    """下载**公司行为**明细（份额折算 + 现金分红），**1 次**请求。
+
+    Args:
+        symbol: 带前缀符号。
+
+    Returns:
+        pd.DataFrame: index=date，列 ``share_mult``（累计份额倍数）/
+        ``div_cum``（累计每股分红）/``div_event``（本次每股分红）。
+        无事件时返回空表（列齐全）。
+
+    Raises:
+        ValueError: 响应格式异常。
+
+    Note:
+        **这是 ETF 复权最权威的数据源，比自己猜强得多。**
+
+        新浪 ``hfq.js`` 的原始载荷每条记录有 4 个字段：
+
+        .. code-block:: javascript
+
+            {"d": "2021-04-12", "f": "1", "s": "2.0", "u": "0.12"}
+
+        ==========  ==========================================================
+        字段        含义
+        ==========  ==========================================================
+        ``d``       事件日期
+        ``f``       复权方式标记（``1`` = 后复权）
+        ``s``       **事件之后的累计份额倍数**（拆并后的份额数 / 原始份额数）
+        ``u``       **事件之后的累计每股分红**（元）
+        ==========  ==========================================================
+
+        两者都是**累计值**，所以单次分红要差分：
+        ``div_event = u_i - u_{i-1}``。
+
+        实证（159901 2021-04-12，``s`` 从 1 变 2）：
+        前收 7.4110 → 当日收 3.6290，比值 **0.4897 ≈ 1/2**，
+        与 ``s`` 翻倍完全吻合 —— ``s`` 就是份额倍数。
+
+        实证（159901 2007-07-11，``u`` 首次从 0 变 0.12）：
+        前收 4.0600 → 当日收 3.9810，比值 0.9805 ≈ ``(4.06-0.12)/4.06``，
+        与每股分红 0.12 元完全吻合 —— ``u`` 就是每股累计分红。
+
+        **旧实现只取 ``d``/``f``，把 ``s``/``u`` 丢掉了**（见模块 docstring
+        第 3 条）。于是 ETF 的复权只能靠「检测跳变 + 比值白名单」猜，
+        而 :mod:`quant1.data.price_fix` 的白名单法实测会漏掉
+        2023 年那类「比值 1.34 不在整数比上」的折算，修完相关性只有 0.57。
+        有了 ``s``/``u`` 就不需要猜了。
+    """
+    resp = http_get(URL_FACTOR.format(symbol=symbol, method="hfq"))
+    body = resp.text
+    if "=" not in body:
+        raise ValueError(f"actions 响应格式异常（无 '='）：{body[:80]}")
+    payload = body.split("=", 1)[1].split("\n")[0].strip().rstrip(";").strip()
+    parsed = ast.literal_eval(payload)
+    data = parsed.get("data") if isinstance(parsed, dict) else None
+    if not data:
+        return pd.DataFrame(columns=["share_mult", "div_cum", "div_event"])
+    frame = pd.DataFrame(data)
+    if "d" not in frame.columns:
+        raise ValueError(f"sina actions 字段缺失：{list(frame.columns)}")
+    # **按列名取，不能按位置**：ETF 记录可能只有 3 列（无 s/u）。
+    renames = {"d": "date"}
+    for src, dst in (("s", "share_mult"), ("u", "div_cum")):
+        if src in frame.columns:
+            renames[src] = dst
+    frame = frame[[c for c in ("d", "s", "u") if c in frame.columns]].rename(columns=renames)
+    frame["date"] = _localize(frame["date"])
+    for col in ("share_mult", "div_cum"):
+        if col not in frame.columns:
+            frame[col] = 1.0 if col == "share_mult" else 0.0
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    frame = frame.dropna(subset=["date"]).drop_duplicates(subset=["date"], keep="last").sort_values("date")
+    frame = frame[frame["date"] != pd.Timestamp("1900-01-01")]
+    # **累计差分成单次分红**。首条事件的差分基准是「事件之前累计为 0/1」。
+    prev_u = frame["div_cum"].shift(1).fillna(0.0)
+    frame["div_event"] = (frame["div_cum"] - prev_u).clip(lower=0.0)
+    frame["share_mult"] = frame["share_mult"].replace(0.0, 1.0)
+    return frame.set_index("date")[["share_mult", "div_cum", "div_event"]].sort_index()
+
+
 def fetch_raw_parts(symbol: str, method: str | None = "hfq") -> tuple[pd.DataFrame, pd.DataFrame | None, pd.DataFrame | None]:
     """顺序下载 K 线、股本、复权因子。
 
@@ -518,6 +599,7 @@ __all__ = [
     "URL_KLINE",
     "URL_SHARES",
     "build_frame",
+    "fetch_actions",
     "fetch_factor",
     "fetch_kline",
     "fetch_many",

@@ -441,7 +441,7 @@ python -m pytest -m network      # 需要真实网络的（默认跳过）
 
 ## 旧项目已删除（2026-11-09）
 
-`<code_root>/quant/quant_code` —— 186 个 `.py` / 61,260 行 / 242 commits —— 已删除。
+旧项目 `quant_code` —— 186 个 `.py` / 61,260 行 / 242 commits —— 已删除。
 
 ### 删前做的四件事
 
@@ -455,7 +455,7 @@ python -m pytest -m network      # 需要真实网络的（默认跳过）
 ### 决定性验证
 
 ```bash
-PYTHONPATH=<code_root>/quant/quant1_1 python -m pytest tests/
+PYTHONPATH=<仓库根目录> python -m pytest tests/
 # 1760 passed, 15 deselected
 ```
 

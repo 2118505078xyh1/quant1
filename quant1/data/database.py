@@ -21,6 +21,7 @@ import logging
 import os
 import threading
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -28,8 +29,9 @@ if TYPE_CHECKING:  # pragma: no cover
 
 logger = logging.getLogger(__name__)
 
-#: 默认数据目录。可用环境变量覆盖（CI/多机部署）。
-DEFAULT_DATA_DIR = os.environ.get("QUANT1_DATA_DIR", r"<code_root>\quant\data")
+#: 默认数据目录：与本仓库同级的 ``data/``（由本文件位置推导，不写死盘符）。
+#: 可用环境变量 ``QUANT1_DATA_DIR`` 覆盖（CI/多机部署）。
+DEFAULT_DATA_DIR = os.environ.get("QUANT1_DATA_DIR") or str(Path(__file__).resolve().parents[3] / "data")
 #: 默认数据库文件名。
 DEFAULT_DB_NAME = "quant_data.duckdb"
 

@@ -21,6 +21,7 @@ import logging
 import os
 import threading
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -28,8 +29,18 @@ if TYPE_CHECKING:  # pragma: no cover
 
 logger = logging.getLogger(__name__)
 
+def _default_data_dir() -> str:
+    """默认数据目录：向上寻找含 ``quant_data.duckdb`` 的 ``data/`` 目录（兼容 worktree）。"""
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        candidate = parent / "data"
+        if (candidate / "quant_data.duckdb").exists():
+            return str(candidate)
+    return str(here.parents[3] / "data")
+
+
 #: 默认数据目录。可用环境变量覆盖（CI/多机部署）。
-DEFAULT_DATA_DIR = os.environ.get("QUANT1_DATA_DIR", r"<code_root>\quant\data")
+DEFAULT_DATA_DIR = os.environ.get("QUANT1_DATA_DIR") or _default_data_dir()
 #: 默认数据库文件名。
 DEFAULT_DB_NAME = "quant_data.duckdb"
 

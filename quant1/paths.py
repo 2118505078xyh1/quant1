@@ -7,9 +7,9 @@
 
 .. code-block:: bash
 
-    export QUANT1_DATA_DIR=/mnt/quant_data      # Linux / macOS
-    set QUANT1_DATA_DIR=D:\\quant_data          # Windows cmd
-    $env:QUANT1_DATA_DIR = "D:\\quant_data"     # PowerShell
+    export QUANT1_DATA_DIR=/path/to/quant_data    # Linux / macOS
+    set QUANT1_DATA_DIR=<数据根目录>               # Windows cmd
+    $env:QUANT1_DATA_DIR = "<数据根目录>"          # PowerShell
 
 覆盖的动机是**数据与代码分离**：行情 parquet + DuckDB 往往有数十 GB
 （实测 757MB 库 + 1900+ 份 parquet），放在代码仓库里会让 ``git status``、

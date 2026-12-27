@@ -1,6 +1,6 @@
 """全项目**唯一**的路径来源。
 
-所有模块一律从这里取路径，**禁止**在业务代码里写死 ``<code_root>/quant/...``
+所有模块一律从这里取路径，**禁止**在业务代码里写死绝对路径
 或自己拼 ``../data`` —— 那会让「换一台机器就跑不起来」变成常态。
 
 数据根目录可用环境变量 ``QUANT1_DATA_DIR`` 覆盖：
@@ -23,11 +23,10 @@
 模块级只读 ``os.environ`` 并拼 ``Path``，**不碰文件系统、不发请求、不建目录** ——
 所以仓库卫生测试对「模块级副作用」的禁令不覆盖本模块。
 
-与旧项目的一个差异
-------------------
-旧 ``path_all`` 从 ``Path(__file__).parent.parent / "data"`` 推导，即
-**相对仓库位置**。本项目的数据目录在仓库之外（``<code_root>/quant/data``），
-两处布局不同，所以默认值直接写绝对路径，并允许环境变量覆盖。
+默认位置的推导
+--------------
+默认值向上寻找含 ``quant_data.duckdb`` 的 ``data/`` 目录（兼容 worktree 布局），
+不写死任何盘符或用户名；仍可用 ``QUANT1_DATA_DIR`` 环境变量覆盖。
 """
 
 from __future__ import annotations
@@ -38,8 +37,18 @@ from pathlib import Path
 #: 数据根目录的环境变量名。
 DATA_ROOT_ENV = "QUANT1_DATA_DIR"
 
-#: 默认数据根目录。
-DEFAULT_DATA_ROOT = r"<code_root>\quant\data"
+def _default_data_dir() -> str:
+    """默认数据目录：向上寻找含 ``quant_data.duckdb`` 的 ``data/`` 目录（兼容 worktree）。"""
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        candidate = parent / "data"
+        if (candidate / "quant_data.duckdb").exists():
+            return str(candidate)
+    return str(here.parents[3] / "data")
+
+
+#: 默认数据根目录（向上查找 data/，兼容 worktree）。
+DEFAULT_DATA_ROOT = _default_data_dir()
 
 
 def resolve_data_root() -> Path:

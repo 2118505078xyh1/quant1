@@ -1,7 +1,7 @@
 # quant1 —— 面向对象重写的量化研究框架
 
 **新建目录，不改动旧项目 `quant_code/`。** 两者共用同一个 DuckDB
-（`<code_root>/quant/data/quant_data.duckdb`），新项目**不重新下载数据**。
+（`<数据目录>/quant_data.duckdb`，即与本仓库同级的 `data/` 目录），新项目**不重新下载数据**。
 
 | 指标 | 数值 |
 |---|---|
@@ -468,7 +468,7 @@ python -m ruff check . && python -m black --check .
 
 ## 旧项目已删除
 
-`<code_root>/quant/quant_code` 于 2026-11-09 删除（186 个 .py / 61,260 行 / 242 commits）。
+旧项目 `quant_code` 于 2026-11-09 删除（186 个 .py / 61,260 行 / 242 commits）。
 
 **删除前做的四件事**：
 

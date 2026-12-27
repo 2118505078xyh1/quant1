@@ -299,9 +299,9 @@ python -m quant_code.web        # 独立启动 Web 界面（不需要 DSH，127.
 
 ## 8. 维护操作备忘
 
-**Rust/PyO3 最小闭环（已真编译验证）**：crate 在仓库外 `<code_root>/quant/rust_probe/`，`maturin build --release` 产出 `quant_native_probe-0.1.0-cp313-abi3-win_amd64.whl`，pip 安装后 `import quant_native` 得到真 PE 二进制（`MZ`、284KB）。Python 侧 `factors/native_backend.py` 延迟导入 + 静默降级；CI 不装扩展，`tests/test_native_backend.py` 的编译用例自动 skip。**该后端不进入生产因子链路**，目前只有 `row_mean_ignore_nan` 一个探针函数。
+**Rust/PyO3 最小闭环（已真编译验证）**：crate 在仓库外的 `rust_probe/`，`maturin build --release` 产出 `quant_native_probe-0.1.0-cp313-abi3-win_amd64.whl`，pip 安装后 `import quant_native` 得到真 PE 二进制（`MZ`、284KB）。Python 侧 `factors/native_backend.py` 延迟导入 + 静默降级；CI 不装扩展，`tests/test_native_backend.py` 的编译用例自动 skip。**该后端不进入生产因子链路**，目前只有 `row_mean_ignore_nan` 一个探针函数。
 
-**本机环境**：解释器 `<user>\AppData\Local\Programs\Python\Python313\python.exe`（❌ `<conda_root>\envs\quant` 已不存在）。
+**本机环境**：解释器 `<Python 3.13 解释器路径>`（❌ 旧的 conda 环境不再使用）。
 已装：numpy pandas duckdb pyarrow matplotlib pytest ruff black isort numba akshare requests **fastapi 0.162 / uvicorn 0.54**（`pip install -e ".[web]"` 已完成）。
 **系统版 Node 24 已装在 `D:\nodejs`**；pnpm 未全局安装，用 `corepack pnpm ...` 即可。前端构建**不再依赖 DSH 自带运行时**。**前端 `frontend/` 与可选插件 `dsh-plugin/` 都在本仓库内**（唯一仓库是 `quant_code/`，`git add` 即可留版本历史）；`frontend/node_modules/` 与 `web/dist/` 不进库。
 未装（可选）：cupy / setuptools / backtrader；mypy 已装。**C++ 扩展链路已在第九十九轮删除**（不再需要 `g++`/`cl`）。
